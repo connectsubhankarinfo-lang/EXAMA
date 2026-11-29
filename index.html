@@ -6318,7 +6318,7 @@ window.rmRunCard=function(l){
  var d=parseFloat(l.distance)||0,sp=spl(l),mx=sp.length?Math.max.apply(0,sp.map(function(x){return 1/x;})):0;
  var mini=sp.length>1?'<div class="rm-mini">'+sp.slice(0,24).map(function(x){return '<i style="height:'+Math.max(14,(1/x)/mx*100)+'%"></i>';}).join('')+'</div>':'';
  var rid=window.escJsAttr?window.escJsAttr(l.id):String(l.id),right=l.photoUrl?'<img class="rm-ph" alt="" loading="lazy" src="'+E(window.imgCache?window.imgCache.get('run:'+l.id,l.photoUrl):l.photoUrl)+'" onerror="this.style.display=\'none\'">':'<i class="fa-solid fa-chevron-right" style="color:#cbd5e1;font-size:12px;flex:none"></i>';
- return '<div class="rm-item rm-tap" role="button" onclick="window.rtOpenRun&&window.rtOpenRun(\''+rid+'\')"><div style="display:flex;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;align-items:baseline"><div><span style="font-size:22px;font-weight:900;font-style:italic;color:#0f172a">'+d.toFixed(2)+'</span><span style="font-size:13px;font-weight:800;color:#f43f5e;margin-left:4px">km</span>'+(l.source==='gps'?'<span class="rm-badge">GPS</span>':'')+'</div><span class="rm-k">'+nice(l.date)+'</span></div>'
+ return '<div class="rm-item rm-tap" role="button" onclick="window.rtOpenRun&&window.rtOpenRun(\''+rid+'\')"><div style="display:flex;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;align-items:baseline"><div><span style="font-size:22px;font-weight:900;font-style:italic;color:#0f172a">'+d.toFixed(2)+'</span><span style="font-size:13px;font-weight:800;color:#f43f5e;margin-left:4px">km</span>'+(l.source==='gps'?'<span class="rm-badge">GPS</span>':'')+(l._pending?'<span class="rm-badge" style="background:#fef3c7;color:#b45309">Not uploaded yet</span>':'')+'</div><span class="rm-k">'+nice(l.date)+'</span></div>'
  +'</div>'+right+'</div></div>';};
 window.rmEnhance=function(logs,o){
  var $=function(i){return document.getElementById(i);},t=o.stuObj&&parseFloat(o.stuObj.targetFitnessKm)||0;
@@ -10535,7 +10535,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
 
 
             import { initializeApp } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-app.js";
-            import { getFirestore, collection, addDoc, getDocs, doc, setDoc, updateDoc, onSnapshot, deleteDoc, query, where, orderBy, arrayUnion, enableIndexedDbPersistence, limit, getDoc, writeBatch, runTransaction as fsRunTransaction, startAfter } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
+            import { getFirestore, initializeFirestore, collection, addDoc, getDocs, doc, setDoc, updateDoc, onSnapshot, deleteDoc, query, where, orderBy, arrayUnion, enableIndexedDbPersistence, limit, getDoc, writeBatch, runTransaction as fsRunTransaction, startAfter } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
             // 🔥 NEW AUTH IMPORTS
             import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, updatePassword, reauthenticateWithCredential, EmailAuthProvider, RecaptchaVerifier, signInWithPhoneNumber } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-auth.js";
             import { getDatabase, ref, set, get, push, update, remove, onValue, off, onDisconnect, query as rtdbQuery, orderByChild, limitToLast, endBefore, serverTimestamp as rtdbServerTimestamp, child, runTransaction } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-database.js";
@@ -11046,7 +11046,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
 
             if (isFirebaseConfigured) {
                 const app = initializeApp(firebaseConfig);
-                db = getFirestore(app);
+                try { db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true }); } catch (e) { db = getFirestore(app); }   // FIX: writes could stay on the phone when the default connection is blocked
                 auth = getAuth(app);
                 window.rtdb = getDatabase(app);
 
@@ -19052,12 +19052,13 @@ window.__tpPaint = function () {
                     let firstFit = true;
                     await new Promise(r => requestAnimationFrame(r));
                     onSnapshot(query(collection(db, window.getCollectionName("fitness_logs")), orderBy("timestamp", "desc"), limit(200)), (snapshot) => {
-                        window.fitnessDB = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-                        if (firstFit || snapshot.docChanges().some(c => c.type === 'added' || c.type === 'removed')) {
+                        window.fitnessDB = snapshot.docs.map(d => ({ id: d.id, ...d.data(), _pending: !!d.metadata.hasPendingWrites }));
+                        const __pc = window.fitnessDB.filter(x => x._pending).length, __pch = (window.__fitPend !== __pc); window.__fitPend = __pc;
+                        if (firstFit || __pch || snapshot.docChanges().some(c => c.type === 'added' || c.type === 'removed')) {
                             firstFit = false;
                             debouncedRefreshUI();
                         }
-                    });
+                    }, { includeMetadataChanges: true });
 
                     // 10. WEEKLY TASKS (Core Data)
                     let firstWk = true;
@@ -19389,7 +19390,7 @@ window.__tpPaint = function () {
                     const __ref = doc(collection(db, __col));
                     const __p = __flRead(); __p.push({ id: __ref.id, col: __col, obj: obj }); __flWrite(__p);
                     const __w = setDoc(__ref, obj);
-                    __w.then(() => __flWrite(__flRead().filter(x => x && x.id !== __ref.id))).catch(() => { });
+                    __w.then(() => __flWrite(__flRead().filter(x => x && x.id !== __ref.id))).catch(e => { console.error('run upload rejected', e); if (window.showToast) window.showToast('Run not saved to cloud', 'Reason: ' + ((e && e.code) || (e && e.message) || 'unknown') + '. Tell your admin.', 'error'); });
                     const __r = await Promise.race([__w.then(() => 'ok'), new Promise(res => setTimeout(() => res('slow'), 8000))]);
                     if (__r === 'slow') {
                         window.__runQueued = true;
@@ -19409,7 +19410,7 @@ window.__tpPaint = function () {
                             await Promise.race([setDoc(doc(db, it.col, it.id), it.obj), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 15000))]);
                             __flWrite(__flRead().filter(x => x && x.id !== it.id));
                             if (window.showToast) window.showToast('Run uploaded', 'Your saved run reached the server.', 'success');
-                        } catch (e) { console.warn('saved run not sent yet:', e && e.message); }
+                        } catch (e) { console.warn('saved run not sent yet:', e && e.message); if (e && e.code && window.showToast) window.showToast('Saved run not uploaded', 'Reason: ' + e.code, 'error'); }
                     }
                 } finally { window.__flFlushing = false; }
             };
@@ -20468,7 +20469,7 @@ window.__tpPaint = function () {
                     const base64Data = reader.result.split(',')[1];
                     if (statusEl) statusEl.innerText = "Connecting to Google... 0%";
 
-                    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzaxRiMYBZ446deRen35HYqpJ5w7ir6y7nZHQ93uNJz-jddyCSue7Nmgn05ZTARyWrLFA/exec";
+                    const SCRIPT_URL = window.EXAMA_DRIVE_API;
 
                     const payloadData = {
                         fileName: file.name,
@@ -20644,7 +20645,7 @@ window.__tpPaint = function () {
                     const base64Data = reader.result.split(',')[1];
                     if (statusEl) statusEl.innerText = "Uploading to Drive... 0%";
 
-                    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzHNdGUaNax927yUSDGXlmmMGxRdCEsZ01q49jfDygvLlzk9rm8ZAxuIxq8XfHxG5vt/exec";
+                    const SCRIPT_URL = window.EXAMA_DRIVE_API;   // FIX: was an old, separate script link -> "Failed to fetch"
 
                     const payloadData = {
                         fileName: finalFileToUpload.name,
@@ -21829,7 +21830,8 @@ async function saveLink(d, link) {
     const l = findLog(d);
     if (isFirebaseConfigured) {
         if (!l || !l.id) throw new Error('run not found yet');
-        await Promise.race([updateDoc(doc(db, window.getCollectionName('fitness_logs'), String(l.id)), { photoUrl: link }), new Promise(r => setTimeout(r, 8000))]);   // FIX: never wait for ever on a slow network (the phone keeps the change and sends it later)
+        const __up = updateDoc(doc(db, window.getCollectionName('fitness_logs'), String(l.id)), { photoUrl: link }); __up.catch(e => console.warn('run photo link save failed later', e));
+        await Promise.race([__up, new Promise(r => setTimeout(r, 8000))]);   // FIX: never wait for ever on a slow network (the phone keeps the change and sends it later)
     }
     if (l) l.photoUrl = link;   // keep the local list in step right away
 }
@@ -21870,7 +21872,7 @@ async function uploadPhoto(d) {
         try { if (window.renderFitnessMonitor) window.renderFitnessMonitor(); } catch (e) { }
     } catch (e) {
         console.error('run photo upload', e);
-        if (cur === d) setStatus('Your photo could not be saved. Tap to try again.', 'err', () => uploadPhoto(d));
+        const __m = String((e && e.message) || ''); if (cur === d) setStatus(/failed to fetch|networkerror|load failed|abort/i.test(__m) ? 'Upload server not reachable. Check internet and tap to try again.' : 'Your photo could not be saved. Tap to try again.', 'err', () => uploadPhoto(d));
     }
     d.upBusy = false;
 }
@@ -23037,38 +23039,36 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
 
 })();
 // ===== RUN TRACKER END =====
-            // Auto-Penalty for missed fitness days
+            // Auto-Penalty for missed fitness days  (v2: one ABSENT per student per day, never when a run exists)
             window.enforceFitnessAbsence = async function () {
                 if (window.currentRole !== 'student' || !window.loggedInMobile || !isFirebaseConfigured) return;
-
-                // Get yesterday's date
-                const yesterday = new Date();
-                yesterday.setDate(yesterday.getDate() - 1);
-                const yesterdayStr = window.formatDateDDMMYYYY(yesterday);
-
+                if (window.__absBusy) return; window.__absBusy = true;          // login calls this twice -> only one check at a time
                 try {
-                    // DB CHECK: Check database directly instead of relying on lazy-loaded local cache
-                    const q = query(
-                        collection(db, window.getCollectionName("fitness_logs")),
-                        where("mobile", "==", window.loggedInMobile),
-                        where("date", "==", yesterdayStr)
-                    );
-                    const querySnapshot = await getDocs(q);
+                    const me = String(window.loggedInMobile), col = window.getCollectionName("fitness_logs");
+                    const y = new Date(); y.setDate(y.getDate() - 1);
+                    const yStr = window.formatDateDDMMYYYY(y);
+                    const ds = new Date(y); ds.setHours(0, 0, 0, 0); const dayStart = ds.getTime(), dayEnd = dayStart + 864e5;
+                    const flag = 'absChk_' + col + '_' + me + '_' + yStr;
+                    try { if (localStorage.getItem(flag) === '1') return; } catch (e) { }
+                    const done = () => { try { localStorage.setItem(flag, '1'); } catch (e) { } };
 
-                    // If they completely ignored the app yesterday, punish them with an automatic ABSENT mark
-                    if (window.__immLoad) await window.__immLoad(); if (querySnapshot.empty && typeof window.dbSendFitnessLog === 'function' && !(window.__immHas && window.__immHas('run', yesterdayStr))) {
-                        await window.dbSendFitnessLog({
-                            mobile: window.loggedInMobile,
-                            distance: 0,
-                            time: 0,
-                            pace: 'ABSENT',
-                            cals: 0,
-                            isAbsent: true,
-                            date: yesterdayStr,
-                            timestamp: yesterday.getTime()
-                        });
-                    }
+                    // 1) any record of yesterday already on this phone (run OR absent), matched by date text AND by time
+                    if ((window.fitnessDB || []).some(l => String(l.mobile) === me && (l.date === yStr || ((l.timestamp || 0) >= dayStart && (l.timestamp || 0) < dayEnd)))) { done(); return; }
+                    // 2) a run still waiting to upload from this phone
+                    try { if (typeof __flRead === 'function' && __flRead().some(x => x && x.obj && String(x.obj.mobile) === me && (x.obj.date === yStr || ((x.obj.timestamp || 0) >= dayStart && (x.obj.timestamp || 0) < dayEnd)))) return; } catch (e) { }
+                    // 3) the database itself
+                    const snap = await getDocs(query(collection(db, col), where("mobile", "==", me), where("date", "==", yStr)));
+                    if (!snap.empty) { done(); return; }
+
+                    if (window.__immLoad) await window.__immLoad();
+                    if (window.__immHas && window.__immHas('run', yStr)) { done(); return; }   // immunity used: no absent mark
+
+                    // fixed document id -> even if two phones / two tabs run this, only ONE absent entry can exist
+                    const id = 'absent_' + me + '_' + yStr.replace(/[^\w]/g, '-');
+                    await setDoc(doc(db, col, id), { mobile: me, distance: 0, time: 0, pace: 'ABSENT', cals: 0, isAbsent: true, date: yStr, timestamp: y.getTime() });
+                    done();
                 } catch (e) { console.error("Fitness check error:", e); }
+                finally { window.__absBusy = false; }
             };
 
             window.renderFitnessMonitor = function () {
@@ -24029,7 +24029,7 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
             };
 
             // ---------------- RUN FEED ----------------
-            const FEED = { likes: [], comments: [], uL: null, uC: null, on: false, tm: { profile: 0, monitor: 0 }, err: '', focus: null };
+            const FEED = { likes: [], comments: [], uL: null, uC: null, uR: null, uP: null, pKey: '', rAll: [], rBy: [], on: false, tm: { profile: 0, monitor: 0 }, err: '', focus: null };
             // The same feed is shown in two places:
             //   profile -> only the runs of the person whose profile it is
             //   monitor -> the Feed tab inside Run Monitor: everybody's runs
@@ -24068,10 +24068,11 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
             };
             const feedFmtT = min => { const s = Math.max(0, Math.round((parseFloat(min) || 0) * 60)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + String(x).padStart(2, '0'); };
             // mobile given -> only that person's runs (profile feed); empty -> everybody's runs (Run Monitor feed)
-            const feedRuns = mobile => (window.fitnessDB || []).filter(l => !l.isAbsent && l.pace !== 'ABSENT' && (parseFloat(l.distance) || 0) > 0 && (!mobile || String(l.mobile) === String(mobile))).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+            const feedSrc = () => { const seen = new Set(), out = []; [window.fitnessDB || [], FEED.rAll || [], FEED.rBy || []].forEach(a => a.forEach(l => { if (l && !seen.has(l.id)) { seen.add(l.id); out.push(l); } })); return out; };
+            const feedRuns = mobile => feedSrc().filter(l => !l.isAbsent && l.pace !== 'ABSENT' && (parseFloat(l.distance) || 0) > 0 && (!mobile || String(l.mobile) === String(mobile))).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
             // the card for a run that is actually on screen (the profile feed and the Run Monitor feed can both exist in the page)
             const feedCardEl = id => { const all = document.querySelectorAll('.mpf-card[data-run="' + feedId(id) + '"]'); for (const c of all) if (c.getClientRects().length) return c; return all[0] || null; };
-            const feedRunById = id => (window.fitnessDB || []).find(z => feedId(z.id) === feedId(id)) || null;
+            const feedRunById = id => feedSrc().find(z => feedId(z.id) === feedId(id)) || null;
             const feedSig = runs => runs.length + ':' + runs.slice(0, 25).map(l => l.id).join(',');
 
             // draws the saved route (flat [x,y,...], -1,-1 = pen up) as a small SVG line
@@ -24258,9 +24259,29 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
                     FEED.uC = onSnapshot(query(collection(db, feedCol('run_comments')), orderBy('timestamp', 'desc'), limit(1500)), snap => { FEED.comments = snap.docs.map(x => ({ id: x.id, ...x.data() })); feedPatch(); }, fail);
                 } catch (e) { fail(e); }
             }
+            // RUNS for the feeds - independent of the app-wide list (which only holds the newest 200 records of everybody)
+            //   monitor feed -> everybody's runs of the last 14 days   |   profile feed -> ALL runs of that one student
+            function feedRunsStart(h) {
+                if (!isFirebaseConfigured) return;
+                const fail = e => { console.warn('run feed runs', e); FEED.err = (e && e.code) || 'error'; feedNotice(); };
+                const mk = d => ({ id: d.id, ...d.data() });
+                try {
+                    if (h === 'monitor') {
+                        if (FEED.uR) return;
+                        FEED.uR = onSnapshot(query(collection(db, feedCol('fitness_logs')), where('timestamp', '>=', Date.now() - 14 * 864e5), orderBy('timestamp', 'desc'), limit(800)), snap => { FEED.rAll = snap.docs.map(mk); }, fail);
+                    } else {
+                        const who = FH.profile.scope(); if (!who) return;
+                        if (FEED.uP && FEED.pKey === who) return;
+                        if (FEED.uP) { try { FEED.uP(); } catch (e) { } FEED.uP = null; }
+                        FEED.pKey = who; FEED.rBy = [];
+                        const ids = [who]; if (isFinite(Number(who))) ids.push(Number(who));
+                        FEED.uP = onSnapshot(query(collection(db, feedCol('fitness_logs')), where('mobile', 'in', ids), limit(300)), snap => { if (FEED.pKey === who) FEED.rBy = snap.docs.map(mk); }, fail);
+                    }
+                } catch (e) { fail(e); }
+            }
             function feedStop() {
-                try { FEED.uL && FEED.uL(); FEED.uC && FEED.uC(); } catch (e) { }
-                FEED.uL = FEED.uC = null; FEED.on = false; feedWatchStop();
+                try { FEED.uL && FEED.uL(); FEED.uC && FEED.uC(); FEED.uR && FEED.uR(); FEED.uP && FEED.uP(); } catch (e) { }
+                FEED.uL = FEED.uC = FEED.uR = FEED.uP = null; FEED.pKey = ''; FEED.rAll = []; FEED.rBy = []; FEED.on = false; feedWatchStop();
             }
             function feedWatchStop(h) { (h ? [h] : Object.keys(FEED.tm)).forEach(k => { clearInterval(FEED.tm[k]); FEED.tm[k] = 0; }); }
             function feedWatch(h) {
@@ -24271,9 +24292,13 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
                     const runs = feedRuns(H.scope());
                     if (feedSig(runs) === d.feedSig) return;
                     if (!(d.feedRuns || []).length) return feedDraw(h);          // nothing on screen yet (data still loading): just show it
+                    if (runs.length && String(runs[0].mobile) === feedMe() && !(d.feedRuns || []).some(x => x.id === runs[0].id)) return feedDraw(h);   // FIX: your own new run shows up by itself (no "New runs" tap)
+                    const lst = document.getElementById(H.id.list), ae = document.activeElement;
+                    const atTop = !lst || lst.getBoundingClientRect().top > -80, typing = !!(lst && ae && lst.contains(ae) && /^(INPUT|TEXTAREA)$/.test(ae.tagName));
+                    if (atTop && !typing) return feedDraw(h);                    // you are at the top: new runs just appear
                     const pill = document.getElementById(H.id.neu);
-                    if (pill) pill.style.display = 'flex';                       // "New runs" pill, like a social feed
-                }, 5000);
+                    if (pill) pill.style.display = 'flex';                       // reading further down: "New runs" pill
+                }, 2500);
             }
             // stop listening to Firestore once neither feed is on screen
             function feedIdleCheck() { if (!FH.profile.live() && !FH.monitor.live()) feedStop(); }
@@ -24308,7 +24333,7 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
                 }, 350);
             }
             function mpFeedShow(body) {
-                const d = window.__mp; d.feedShown = 8; feedStart();
+                const d = window.__mp; d.feedShown = 8; feedStart(); feedRunsStart('profile');
                 body.innerHTML = '<div class="mpf-wrap"><div id="mpf-note"></div><button type="button" id="mpf-new" class="mpf-newpill" onclick="mpfRefresh()" style="display:none">' + ico('arrowup', 14) + 'New runs</button><div id="mpf-list" class="mpf-grid"></div><div id="mpf-more"></div></div>';
                 feedNotice(); feedDraw('profile'); feedWatch('profile');
             }
@@ -24325,7 +24350,7 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
             // Feed = everybody's runs, with the same like / comment as the profile feed.
             function rmFeedShow() {
                 const pane = document.getElementById('rm-feed'); if (!pane) return;
-                mpfCss(); feedStart();
+                mpfCss(); feedStart(); feedRunsStart('monitor');
                 const st = FH.monitor.st(), keep = st.scroll || 0;
                 pane.innerHTML = '<div class="mpf-wrap"><div id="rmf-note"></div><button type="button" id="rmf-new" class="mpf-newpill" onclick="rmfRefresh()" style="display:none">' + ico('arrowup', 14) + 'New runs</button><div id="rmf-list" class="mpf-grid"></div><div id="rmf-more"></div></div>';
                 if (!pane.__sc) { pane.__sc = 1; pane.addEventListener('scroll', () => { if (pane.clientHeight) st.scroll = pane.scrollTop; }, { passive: true }); }
