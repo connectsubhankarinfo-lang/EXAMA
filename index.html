@@ -10535,10 +10535,10 @@ setInterval(() => { attach(); tiles(); }, 1500);
 
 
             import { initializeApp } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-app.js";
-            import { getFirestore, initializeFirestore, collection, addDoc, getDocs, doc, setDoc, updateDoc, onSnapshot, deleteDoc, query, where, orderBy, arrayUnion, enableIndexedDbPersistence, limit, getDoc, writeBatch, runTransaction as fsRunTransaction, startAfter } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
+            import { getFirestore, initializeFirestore, collection, addDoc, getDocs, getDocsFromServer, doc, setDoc, updateDoc, onSnapshot, deleteDoc, query, where, orderBy, arrayUnion, enableIndexedDbPersistence, limit, getDoc, writeBatch, runTransaction as fsRunTransaction, startAfter } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
             // 🔥 NEW AUTH IMPORTS
             import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, updatePassword, reauthenticateWithCredential, EmailAuthProvider, RecaptchaVerifier, signInWithPhoneNumber } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-auth.js";
-            import { getDatabase, ref, set, get, push, update, remove, onValue, off, onDisconnect, query as rtdbQuery, orderByChild, limitToLast, endBefore, serverTimestamp as rtdbServerTimestamp, child, runTransaction } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-database.js";
+            import { getDatabase, ref, set, get, push, update, remove, onValue, off, onDisconnect, query as rtdbQuery, orderByChild, limitToLast, startAt, equalTo, endBefore, serverTimestamp as rtdbServerTimestamp, child, runTransaction } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-database.js";
 
     // ==========================================================================
     // ONESIGNAL ⇄ STUDENT LINK  (works on Median free plan — no JS bridge needed)
@@ -19051,14 +19051,18 @@ window.__tpPaint = function () {
                     // 9. FITNESS LOGS (Core Data - Needed for Leaderboard & Dashboard)
                     let firstFit = true;
                     await new Promise(r => requestAnimationFrame(r));
-                    onSnapshot(query(collection(db, window.getCollectionName("fitness_logs")), orderBy("timestamp", "desc"), limit(200)), (snapshot) => {
-                        window.fitnessDB = snapshot.docs.map(d => ({ id: d.id, ...d.data(), _pending: !!d.metadata.hasPendingWrites }));
-                        const __pc = window.fitnessDB.filter(x => x._pending).length, __pch = (window.__fitPend !== __pc); window.__fitPend = __pc;
-                        if (firstFit || __pch || snapshot.docChanges().some(c => c.type === 'added' || c.type === 'removed')) {
-                            firstFit = false;
+                    // RUNS now live in the Realtime Database:  fitness_logs/<runId>   (newest 200 of everybody)
+                    onValue(rtdbQuery(window.rtRunsRef(), orderByChild('timestamp'), limitToLast(200)), (snapshot) => {
+                        const __pend = (typeof window.__rtPendingIds === 'function') ? window.__rtPendingIds() : new Set(), __arr = [];
+                        snapshot.forEach(c => { __arr.push({ id: c.key, ...c.val(), _pending: __pend.has(c.key) }); });
+                        __arr.reverse();                                   // newest first
+                        window.fitnessDB = __arr;
+                        const __sig = __arr.length + ':' + __arr.slice(0, 40).map(x => x.id + (x._pending ? '*' : '')).join(',');
+                        if (firstFit || __sig !== window.__fitSig) {
+                            firstFit = false; window.__fitSig = __sig;
                             debouncedRefreshUI();
                         }
-                    }, { includeMetadataChanges: true });
+                    }, (err) => console.warn('runs (realtime database)', err));
 
                     // 10. WEEKLY TASKS (Core Data)
                     let firstWk = true;
@@ -19383,20 +19387,45 @@ window.__tpPaint = function () {
             const __FLK = 'exama_fl_pending';
             const __flRead = () => { try { return JSON.parse(localStorage.getItem(__FLK) || '[]') || []; } catch (e) { return []; } };
             const __flWrite = a => { try { localStorage.setItem(__FLK, JSON.stringify(a.slice(-20))); } catch (e) { } };
+            // ---- RUN STORAGE: Realtime Database  fitness_logs/<runId> ----
+            window.rtRunsRef = id => ref(window.rtdb, window.getCollectionName("fitness_logs") + (id ? '/' + id : ''));
+            window.rtRunPut = (id, obj) => set(window.rtRunsRef(id), obj);
+            window.rtRunUpdate = (id, patch) => update(window.rtRunsRef(id), patch);
+            window.__rtPendingIds = () => new Set(__flRead().map(x => x && x.id));
+            window.rtRunsOf = async function (mobile) {          // every run of one student
+                try {
+                    const sn = await get(rtdbQuery(window.rtRunsRef(), orderByChild('mobile'), equalTo(String(mobile)), limitToLast(1000))), a = [];
+                    sn.forEach(c => { a.push({ id: c.key, ...c.val() }); });
+                    return a;
+                } catch (e) { console.warn('rtRunsOf', e); return (window.fitnessDB || []).filter(l => String(l.mobile) === String(mobile)); }
+            };
+            // one-time, per student: copy the runs that are still in the old database (Firestore) into the Realtime Database
+            window.rtMigrateMyRuns = async function () {
+                try {
+                    if (!isFirebaseConfigured || window.currentRole !== 'student' || !window.loggedInMobile) return;
+                    const me = String(window.loggedInMobile), col = window.getCollectionName("fitness_logs"), flag = 'rtMig1_' + col + '_' + me;
+                    try { if (localStorage.getItem(flag) === '1') return; } catch (e) { }
+                    const old = await getDocs(query(collection(db, col), where('mobile', '==', me)));
+                    const have = new Set((await window.rtRunsOf(me)).map(l => l.id));
+                    for (const d of old.docs) { if (!have.has(d.id)) await window.rtRunPut(d.id, JSON.parse(JSON.stringify(d.data()))); }
+                    try { localStorage.setItem(flag, '1'); } catch (e) { }
+                } catch (e) { console.warn('run migration', e); }
+            };
             window.dbSendFitnessLog = async function (obj) {
                 if (isFirebaseConfigured) {
                     window.__runQueued = false;
                     const __col = window.getCollectionName("fitness_logs");
-                    const __ref = doc(collection(db, __col));
-                    const __p = __flRead(); __p.push({ id: __ref.id, col: __col, obj: obj }); __flWrite(__p);
-                    const __w = setDoc(__ref, obj);
-                    __w.then(() => __flWrite(__flRead().filter(x => x && x.id !== __ref.id))).catch(e => { console.error('run upload rejected', e); if (window.showToast) window.showToast('Run not saved to cloud', 'Reason: ' + ((e && e.code) || (e && e.message) || 'unknown') + '. Tell your admin.', 'error'); });
+                    const __data = JSON.parse(JSON.stringify(obj));
+                    const __ref = push(window.rtRunsRef()), __id = __ref.key;
+                    const __p = __flRead(); __p.push({ id: __id, col: __col, obj: __data }); __flWrite(__p);
+                    const __w = set(__ref, __data);
+                    __w.then(() => __flWrite(__flRead().filter(x => x && x.id !== __id))).catch(e => { console.error('run upload rejected', e); if (window.showToast) window.showToast('Run not saved to cloud', 'Reason: ' + ((e && e.code) || (e && e.message) || 'unknown') + '. Tell your admin.', 'error'); });
                     const __r = await Promise.race([__w.then(() => 'ok'), new Promise(res => setTimeout(() => res('slow'), 8000))]);
                     if (__r === 'slow') {
                         window.__runQueued = true;
-                        __w.catch(e => { console.error('run upload failed later', e); if (window.showToast) window.showToast('Run not uploaded yet', 'It is kept on this phone and will upload by itself.', 'error'); });
+                        __w.catch(e => { console.error('run upload failed later', e); });
                     }
-                    return __ref.id;
+                    return __id;
                 } else { const __id = Math.random().toString(); window.fitnessDB.unshift({ id: __id, ...obj }); renderFitnessMonitor(); return __id; }
             };
             window.rtFlushPendingRuns = async function () {
@@ -19407,7 +19436,7 @@ window.__tpPaint = function () {
                 try {
                     for (const it of mine) {
                         try {
-                            await Promise.race([setDoc(doc(db, it.col, it.id), it.obj), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 15000))]);
+                            await Promise.race([window.rtRunPut(it.id, it.obj), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 15000))]);
                             __flWrite(__flRead().filter(x => x && x.id !== it.id));
                             if (window.showToast) window.showToast('Run uploaded', 'Your saved run reached the server.', 'success');
                         } catch (e) { console.warn('saved run not sent yet:', e && e.message); if (e && e.code && window.showToast) window.showToast('Saved run not uploaded', 'Reason: ' + e.code, 'error'); }
@@ -21830,7 +21859,7 @@ async function saveLink(d, link) {
     const l = findLog(d);
     if (isFirebaseConfigured) {
         if (!l || !l.id) throw new Error('run not found yet');
-        const __up = updateDoc(doc(db, window.getCollectionName('fitness_logs'), String(l.id)), { photoUrl: link }); __up.catch(e => console.warn('run photo link save failed later', e));
+        const __up = window.rtRunUpdate(String(l.id), { photoUrl: link }); __up.catch(e => console.warn('run photo link save failed later', e));
         await Promise.race([__up, new Promise(r => setTimeout(r, 8000))]);   // FIX: never wait for ever on a slow network (the phone keeps the change and sends it later)
     }
     if (l) l.photoUrl = link;   // keep the local list in step right away
@@ -22095,8 +22124,15 @@ const pk = k => { const a = k.split('-'); return new Date(+a[0], +a[1] - 1, +a[2
 const stu = () => (window.studentsDB || []).find(s => String(s.mobile) === me()) || {};
 const wRef = () => doc(db, COL('wallets'), me());
 const LSD = () => 'exama_walk_' + me();
-const done = () => { try { return JSON.parse(localStorage.getItem(LSD()) || '[]'); } catch (e) { return []; } };
-const mark = k => { try { const a = done(); if (a.indexOf(k) < 0) { a.push(k); localStorage.setItem(LSD(), JSON.stringify(a.slice(-400))); } } catch (e) { } };
+// list of coin entries already paid on this phone. FIX: it was read and parsed from localStorage on EVERY call (hundreds of times per check = lag). Now read once, kept in memory, saved shortly after a change.
+let _dn = null, _dnK = '', _dnT = 0, _runs = null, _runsAt = 0;
+const doneList = () => { const k = LSD(); if (_dn && _dnK === k) return _dn; _dnK = k; try { _dn = JSON.parse(localStorage.getItem(k) || '[]'); } catch (e) { _dn = []; } if (!Array.isArray(_dn)) _dn = []; return _dn; };
+const done = () => doneList();
+const saveDone = () => { try { localStorage.setItem(LSD(), JSON.stringify(doneList().slice(-600))); } catch (e) { } };
+const mark = k => { try { const a = doneList(); if (a.indexOf(k) < 0) { a.push(k); if (a.length > 600) a.splice(0, a.length - 600); clearTimeout(_dnT); _dnT = setTimeout(saveDone, 400); } } catch (e) { } };
+window.addEventListener('pagehide', saveDone);
+// FIX: every day of the check used to download ALL of the student's runs again (up to 7 times, 1000 runs each). Now once per check.
+const myRuns = async () => { if (_runs && Date.now() - _runsAt < 20000) return _runs; const r = await window.rtRunsOf(me()); _runs = r || []; _runsAt = Date.now(); return _runs; };
 // One coin entry, exactly once (entry id = key, checked inside a transaction). Balance never goes below 0.
 const PQ = [];   // coin changes waiting to be announced as ONE push (Notice Board sound, 'exam' channel)
 const wPush = (t, m, to, d) => { try { const f = window.sendOneSignalPush || (typeof sendOneSignalPush === 'function' ? sendOneSignalPush : null); if (f) f(t, m, null, { category: 'exam', data: Object.assign({ noNav: 1, coin: 1 }, d || {}) }, to); } catch (e) { } };
@@ -22134,7 +22170,7 @@ const studied = x => x.status !== 'ABSENT' || (x.totalStudyMs || 0) > 0;
 const pd = s => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || ''); return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null; };
 async function backfill(w, tk, yest) {
     const s = stu(), endD = w.since ? new Date(pk(w.since).getTime() - 864e5) : yest, E = [], fit = {};
-    (await getDocs(query(collection(db, COL('fitness_logs')), where('mobile', '==', me())))).forEach(x => { const l = x.data(); if (!l.isAbsent) fit[l.date] = (fit[l.date] || 0) + (parseFloat(l.distance) || 0); });
+    (await myRuns()).forEach(l => { if (!l.isAbsent) fit[l.date] = (fit[l.date] || 0) + (parseFloat(l.distance) || 0); });
     const ses = (window.sessionsDB || []).filter(x => String(x.mobile) === me()), R = window.getComputedResults ? window.getComputedResults() : [], exs = []; let start = null;
     const see = d => { if (d && (!start || d < start)) start = d; };
     Object.keys(fit).forEach(k => see(pd(k))); ses.forEach(x => see(pd(x.dateStr)));
@@ -22178,7 +22214,7 @@ async function absentFix() {
         const sn = await getDocs(collection(db, COL('wallets'), me(), 'tx')), cand = [], ids = {};
         sn.forEach(d => { ids[d.id] = 1; const x = d.data(), k = String(x.key || d.id); if ((x.amount || 0) < 0 && /^(runmiss|studymiss)_\d{4}-\d{2}-\d{2}$/.test(k)) cand.push([k, x]); });
         if (cand.length) {
-            const fit = {}; (await getDocs(query(collection(db, COL('fitness_logs')), where('mobile', '==', me())))).forEach(z => { const l = z.data(); if (!l.isAbsent) fit[l.date] = (fit[l.date] || 0) + (parseFloat(l.distance) || 0); });
+            const fit = {}; (await myRuns()).forEach(l => { if (!l.isAbsent) fit[l.date] = (fit[l.date] || 0) + (parseFloat(l.distance) || 0); });
             const ses = (window.sessionsDB || []).filter(z => String(z.mobile) === me());
             for (const c of cand) {
                 const k = c[0], x = c[1], ds = x.date || '';
@@ -22191,11 +22227,13 @@ async function absentFix() {
     } catch (e) { console.warn('wallet absent fix', e); }
 }
 let busy = false;
-let liveW = null, evalOk = false, liveDay = '', liveBusy = false, lastImmAt = 0, exSig = '', exAt = 0;   // instant-coin state (see liveTick)
-async function evaluate() {
+let liveW = null, evalOk = false, liveDay = '', liveBusy = false, lastImmAt = 0, exSig = '', exAt = 0, evalAt = 0, rollRetryAt = 0, rollFails = 0;   // instant-coin state (see liveTick)
+async function evaluate(soft) {
     if (busy || !isFirebaseConfigured || window.currentRole !== 'student' || !me()) return;
+    if (soft && evalOk && Date.now() - evalAt < 60000) return;   // wallet opened again within a minute: nothing new to check
     const s = stu(); if (!s.mobile || !(window.sessionsDB || []).length) return;   // data not loaded yet: try again later
-    busy = true;
+    if (window.rtdb && !window.__sessionsSynced) return;   // FIX: sessions are still syncing; judging now could wrongly charge "Absent" for a session
+    busy = true; _runs = null;
     try {
         if (window.__immLoad) await window.__immLoad(); const now = new Date(), tk = dk(now), yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1), snap = await getDoc(wRef()); let w = snap.exists() ? snap.data() : {}; window.__wltBalance = w.balance || 0;
         if (!w.resetV) w = await freshStart(w, tk, yest);   // everyone starts again from 0 coins from today
@@ -22205,11 +22243,12 @@ async function evaluate() {
         let last = pk(w.evalUpTo || w.since), n = 0; const lsKey = 'exama_wal_' + me(); let ranToday = false; try { ranToday = localStorage.getItem(lsKey) === tk; } catch (e) { }
         if (!ranToday) {
             const first = new Date(Math.max(pk(w.since).getTime(), yest.getTime() - 6 * 864e5));
-            for (let d = new Date(Math.max(first.getTime(), last.getTime() + 864e5)); d <= yest && n < 7; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1), n++) {
+            const st0 = new Date(Math.max(first.getTime(), last.getTime() + 864e5));
+            for (let d = new Date(st0); d <= yest && n < 7; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1), n++) {
                 const ds = fd(d), k = dk(d), goal = (parseFloat(s.targetFitnessKm) || 0) / 7;
                 if (goal > 0) {   // run goal (weekly target / 7), read straight from the database so nothing is missed
-                    const q = await getDocs(query(collection(db, COL('fitness_logs')), where('mobile', '==', me()), where('date', '==', ds)));
-                    let km = 0; q.forEach(x => { const l = x.data(); if (!l.isAbsent) km += parseFloat(l.distance) || 0; });
+                    const q = (await myRuns()).filter(l => l.date === ds);
+                    let km = 0; q.forEach(l => { if (!l.isAbsent) km += parseFloat(l.distance) || 0; });
                     if (km >= goal - 0.001) { await award('run_' + k, 5, 'Run goal completed', ds); if (km > goal + 0.001) await award('runbonus_' + k, 2, 'Extra run bonus', ds); } else if (!isSun(d) && km <= 0.001) { if (window.__immHas('run', ds)) await award('runimm_' + k, 0, 'Run absent covered by Immunity', ds, true); else await award('runmiss_' + k, -10, 'Absent on run goal', ds); }
                 }
                 const ses = (window.sessionsDB || []).filter(x => String(x.mobile) === me() && x.dateStr === ds), full = ses.filter(x => (x.totalStudyMs || 0) >= 14400000 - 60000);
@@ -22224,15 +22263,23 @@ async function evaluate() {
                     }
                 }
             }
-            const upto = n ? new Date(Math.min(yest.getTime(), new Date(last.getTime() + 864e5 * n).getTime())) : last;
+            const upto = n ? new Date(st0.getFullYear(), st0.getMonth(), st0.getDate() + n - 1) : last;   // FIX: = the last day really checked
             await setDoc(wRef(), { evalUpTo: dk(upto > yest ? yest : upto), updatedAt: Date.now() }, { merge: true }); try { localStorage.setItem(lsKey, tk); } catch (e) { }
         }
         await examCheck(s, w);
-        liveW = w; evalOk = true; if (!liveDay) liveDay = tk;   // from now on liveTick() keeps the wallet up to date by itself
-    } catch (e) { console.warn('wallet eval', e); } 
-    flushPush(); busy = false;
+        liveW = w; evalOk = true; evalAt = Date.now(); if (!liveDay) liveDay = tk;   // from now on liveTick() keeps the wallet up to date by itself
+    } catch (e) { console.warn('wallet eval', e); }
+    try { flushPush(); } catch (e) { }
+    busy = false;
 }
-let tries = 0; const iv = setInterval(() => { if (++tries > 40) return clearInterval(iv); if (window.currentRole === 'student' && me() && (window.sessionsDB || []).length) { clearInterval(iv); setTimeout(evaluate, 8000); } }, 3000);
+let tries = 0, readyAt = 0; const iv = setInterval(() => {   // first check after login: wait until the sessions are fully synced, run it once, retry quietly if it could not run
+    if (evalOk || ++tries > 80) return clearInterval(iv);
+    if (window.currentRole !== 'student' || !me()) return;
+    try { phLoad(); } catch (e) { }   // the wallet PIN is ready before the student opens the wallet
+    if (!(window.sessionsDB || []).length || (window.rtdb && !window.__sessionsSynced)) return;
+    if (!readyAt) readyAt = Date.now();
+    if (Date.now() - readyAt > 6000 && !busy) evaluate().catch(() => { });
+}, 3000);
 
 // Exams (full exams only, not quizzes): fail -10, score target +5, topper +5.
 // A result counts the moment it is READY (submitted / graded) when the exam is today's; older exams count once they have ended. The topper needs the exam to be ended (all results in).
@@ -22260,8 +22307,8 @@ const sesEndMs = x => { const d = pd(x.dateStr), h = SES_END[String(x.sessionTyp
 const sesMs = x => (x.totalStudyMs || 0) + (x.status === 'STUDYING' && x.lastToggleTime ? Math.max(0, Math.min(Date.now(), sesEndMs(x)) - x.lastToggleTime) : 0);   // live study time, never counted past the session window
 const attended = x => (x.status !== 'ABSENT' && x.status !== 'IMMUNE') || (x.totalStudyMs || 0) > 0;
 async function immFresh() { if (Date.now() - lastImmAt < 60000) return; lastImmAt = Date.now(); try { if (window.__immLoad) await window.__immLoad(); } catch (e) { } }
-function wltRefreshUI() {   // wallet screen is open: show the new balance and history line straight away
-    try { if (!$('wlt')) return; if ($('wlt-bal')) setBal(window.__wltBalance || 0); const r = $('wlt-rows'); if (r && !mb) { lastDoc = null; hDone = false; lastDay = ''; r.innerHTML = ''; more(); } } catch (e) { }
+function wltRefreshUI() {   // coins changed while the wallet is open: the balance listener moves the number, this reloads the history list
+    try { if ($('wlt')) refreshHist(); } catch (e) { }
 }
 // ---------- STREAKS: consecutive days with the goal met, small coin bonus ----------
 // Study streak = days with a full 4-hour session. Run streak = days the daily run goal was reached (needs a running target in Goal Planner).
@@ -22272,7 +22319,9 @@ function wltRefreshUI() {   // wallet screen is open: show the new balance and h
 const stBonus = m => (m % 30 === 0 ? 20 : 0) + (m % 7 === 0 ? 5 : 0);
 const stNext = n => { let m = n + 1; while (!stBonus(m)) m++; return m; };
 const stSeen = {};
-function streakCalc() {
+let scAt = 0, scV = null;
+function streakCalc() { if (scV && Date.now() - scAt < 5000) return scV; scV = streakCalc0(); scAt = Date.now(); return scV; }   // FIX: liveTick used to calculate the streak twice every 8 seconds
+function streakCalc0() {
     const now = new Date(), t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()), s = stu(), goal = (parseFloat(s.targetFitnessKm) || 0) / 7;
     const from = liveW && liveW.streakSince ? pk(liveW.streakSince) : t0, sm = {}, km = {}, out = {};
     (window.sessionsDB || []).forEach(x => { if (String(x.mobile) !== me()) return; const v = sesMs(x); if (v > (sm[x.dateStr] || 0)) sm[x.dateStr] = v; });
@@ -22312,10 +22361,11 @@ const CSS3 = `.wl-stks{display:flex;gap:8px;margin-top:10px}.wl-stk{flex:1;min-w
 async function liveTick() {
     if (liveBusy || busy || !evalOk || !liveW || !isFirebaseConfigured || window.currentRole !== 'student' || !me()) return;
     const now = new Date(), tk = dk(now);
-    if (liveDay && liveDay !== tk) {   // midnight passed while the app was open: close yesterday NOW (run absent, last session of the day, exams)
+    if (liveDay && liveDay !== tk && Date.now() >= rollRetryAt) {   // midnight passed while the app was open: close yesterday NOW (run absent, last session of the day, exams)
         try { await evaluate(); } catch (e) { }
         let ok = true; try { ok = localStorage.getItem('exama_wal_' + me()) === tk; } catch (e) { }
-        if (ok) liveDay = tk; return;
+        // FIX (loop): if yesterday could not be closed it used to retry every 8 seconds forever and never reached the live coin checks below. Now it waits 1, 2, 4 ... max 5 minutes and today's live coins keep working.
+        if (ok) { liveDay = tk; rollFails = 0; } else { rollFails++; rollRetryAt = Date.now() + Math.min(300000, 15000 * Math.pow(2, rollFails)); }
     }
     liveBusy = true;
     try {
@@ -22359,15 +22409,31 @@ async function liveTick() {
     wltStreakUI();
 }
 setInterval(liveTick, 8000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(liveTick, 600); });
-['focus', 'resume', 'online'].forEach(ev => window.addEventListener(ev, () => setTimeout(liveTick, 600)));
+let kickT = 0; const kick = () => { clearTimeout(kickT); kickT = setTimeout(liveTick, 600); };   // focus + visible + resume + online often fire together: ONE check, not four
+document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
+['focus', 'resume', 'online'].forEach(ev => window.addEventListener(ev, kick));
 
 // ---------- screens (built only when the wallet button is tapped) ----------
 let tries2 = 0, lockUntil = 0, lastDoc = null;
 // custom wallet PIN (set by the student via Wallet Rules > Change Wallet PIN). Stored as a hash on the student's own wallet doc; until set, the PIN is the first 4 digits of the mobile number.
 let ph = '', phOk = false, cpTries = 0, cpLock = 0;
 const hp = p => { const t = me() + ':' + p + ':exama-wlt'; let h1 = 0xdeadbeef, h2 = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); } h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909); return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36); };
-async function phLoad() { try { const w = await getDoc(wRef()); ph = (w.exists() && w.data().pinHash) || ''; phOk = true; } catch (e) { phOk = false; } return phOk; }
+// PIN hash: loaded ONCE after login (see the first-check timer) and kept; the pad never waits for the network. A failed load is retried, a slow one stops after 9 seconds.
+let phFor = '', phP = null, phAt = 0;
+function phLoad(force) {
+    if (phFor !== me()) { ph = ''; phOk = false; phP = null; phFor = me(); }   // another student logged in on this phone: forget the old PIN
+    if (phP && !force) return phP;
+    const had = phOk;
+    const p = phP = (async () => {
+        try {
+            const w = await Promise.race([getDoc(wRef()), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 9000))]);
+            ph = (w.exists() && w.data().pinHash) || ''; phOk = true; phAt = Date.now();
+        } catch (e) { if (!had) phOk = false; }
+        return phOk;
+    })();
+    p.then(ok => { if (!ok && phP === p) phP = null; });   // failed: the next try loads again
+    return p;
+}
 const SH = 'box-sizing:border-box;position:fixed;inset:0;z-index:150;display:flex;flex-direction:column;align-items:center;color:#fff;background:linear-gradient(160deg,#0b0f1a,#1b1033 60%,#2a0f1c);padding:var(--wl-top,max(3rem,env(safe-area-inset-top,0px))) max(16px,env(safe-area-inset-right,0px)) calc(14px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));overflow:hidden';
 const coin = px => '<span style="display:inline-flex;width:' + px + 'px;height:' + px + 'px;border-radius:50%;align-items:center;justify-content:center;background:linear-gradient(145deg,#fde68a,#f59e0b);color:#78350f;font-weight:900;font-size:' + px * .6 + 'px;line-height:1;box-shadow:inset 0 -3px 0 rgba(0,0,0,.18)">☘︎</span>';
 window.__wltCoin = coin;
@@ -22413,11 +22479,26 @@ let best=0,bp=1e9;rng(8).forEach(t=>{mask(t);fmt(t);const p=pen();if(p<bp){bp=p;
 mask(best);fmt(best);return m;}
 function qrSvg(text){const m=qrMatrix(text),n=m.length,q=3;let d='';m.forEach((r,y)=>r.forEach((c,x)=>{if(c)d+='M'+(x+q)+' '+(y+q)+'h1v1h-1z';}));
 return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+(n+q*2)+' '+(n+q*2)+'" shape-rendering="crispEdges" style="display:block;width:100%;height:100%"><rect width="100%" height="100%" fill="#fff"/><path d="'+d+'" fill="#111827"/></svg>';}
-let io = null; const PAGE = 6; let mb = false, hDone = false, rankHtml = '', lastDay = '', curBal = 0; const sc = { s: null, t: 0 };
+let io = null; const PAGE = 15; let mb = false, hDone = false, hErr = false, rankHtml = '', rankAt = 0, lastDay = '', curBal = 0, hGen = 0, hT = 0, rkGen = 0, balT = 0, balUnsub = null; const sc = { s: null, t: 0 };
 function stopScan() { clearInterval(sc.t); if (sc.s) { sc.s.getTracks().forEach(t => t.stop()); sc.s = null; } }
-window.closeWallet = function () { stopScan(); const p = $('wlt'); if (p) p.remove(); lastDoc = null; if (io) { io.disconnect(); io = null; } };
+window.closeWallet = function () {
+    try {
+        stopScan(); hGen++; rkGen++; clearTimeout(hT); cancelAnimationFrame(balT);
+        if (balUnsub) { try { balUnsub(); } catch (e) { } balUnsub = null; }   // stop the live balance listener
+        const p = $('wlt'); if (p) p.remove(); lastDoc = null; mb = false; if (io) { io.disconnect(); io = null; }
+        document.documentElement.classList.remove('wlt-on');
+    } catch (e) { console.warn('close wallet', e); }
+};
 if (!window.__wltEsc) { window.__wltEsc = 1; document.addEventListener('keydown', e => { if (e.key !== 'Escape' || !$('wlt')) return; window.wltBack(); }); }
-window.openWallet = function () { window.closeWallet(); ensureCss(); tries2 = 0; const p = document.createElement('div'); p.id = 'wlt'; p.style.cssText = SH; document.body.appendChild(p); WN.open(); pinScreen(); phLoad(); };
+window.openWallet = function () {
+    try {
+        const old = $('wlt'); if (old && Date.now() - (old._t || 0) < 700) return;   // double tap on the wallet icon
+        phLoad(phOk && Date.now() - phAt > 60000);   // PIN loads first; the pad never waits for it
+        window.closeWallet(); ensureCss(); tries2 = 0;
+        const p = document.createElement('div'); p.id = 'wlt'; p._t = Date.now(); p.style.cssText = SH; document.body.appendChild(p); WN.open(); pinScreen();
+        setTimeout(() => { if ($('wlt')) document.documentElement.classList.add('wlt-on'); }, 320);   // hide the dashboard under the wallet (it kept animating behind it = lag)
+    } catch (e) { console.warn('open wallet', e); }
+};
 const back = (fn, l) => `<button type="button" class="wl-ib" onclick="window.wltBack()" aria-label="${l}"><i class="fa-solid fa-chevron-left"></i></button>`;
 const head = (fn, t, r) => `<div class="wl-head">${back(fn, 'Back')}<span class="wl-ttl">${t}</span>${r || '<span style="width:36px"></span>'}</div>`;
 const dotsH = '<div id="wlt-dots" style="display:flex;gap:16px;margin:14px 0 22px">' + [0, 1, 2, 3].map(() => '<i style="width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.5)"></i>').join('') + '</div>';
@@ -22426,26 +22507,43 @@ const ov = h => { const p = $('wlt'); if (!p) return null; const o0 = $('wlt-ov'
 const ovClose = () => { stopScan(); const o = $('wlt-ov'); if (o) o.remove(); };
 
 // shared 4-digit PIN pad (PIN = first 4 digits of the mobile number, same as before)
+// Number pads react on the finger DOWN (not after the finger is lifted + a click), so every digit shows at once.
+const tapKeys = (root, fn) => {
+    let last = 0;
+    const kOf = e => { const b = e.target && e.target.closest ? e.target.closest('[data-k]') : null; return b && root.contains(b) ? b.getAttribute('data-k') : null; };
+    const dn = e => { if (e.button > 0) return; const k = kOf(e); if (k !== null) { last = Date.now(); fn(k); } };
+    const ck = e => { if (window.PointerEvent && (e.detail !== 0 || Date.now() - last < 700)) return; const k = kOf(e); if (k !== null) fn(k); };   // click = keyboard / screen reader only (touch and mouse were already handled on press-down)
+    root.addEventListener('pointerdown', dn); root.addEventListener('click', ck);
+    return () => { root.removeEventListener('pointerdown', dn); root.removeEventListener('click', ck); };
+};
 function pinCheck(root, onOk) {
-    let v = '', busy = false; const def = me().replace(/\D/g, '').slice(0, 4);
-    const paint = () => root.querySelectorAll('#wlt-dots i').forEach((d, i) => { d.style.background = i < v.length ? '#fff' : 'transparent'; });
-    const h = async e => {
-        const b = e.target.closest('[data-k]'); if (!b || busy) return; const k = b.getAttribute('data-k'), msg = $('wlt-msg');
-        if (Date.now() < lockUntil) { if (msg) msg.textContent = 'Too many tries. Wait ' + Math.ceil((lockUntil - Date.now()) / 1000) + 's'; return; }
-        if (k === 'x') v = v.slice(0, -1); else if (v.length < 4) v += k; paint();
-        if (v.length === 4) {
-            busy = true; let ok = false, bad = false;
-            try { if (!phOk) await phLoad(); if (!phOk) bad = true; else ok = ph ? hp(v) === ph : (def.length === 4 && v === def); } catch (x) { bad = true; }
-            busy = false;
-            if (bad) { v = ''; paint(); if (msg) msg.textContent = 'Could not check PIN. Check your connection.'; return; }
-            if (ok) { root.removeEventListener('click', h); tries2 = 0; return onOk(); }
-            tries2++; v = ''; try { navigator.vibrate && navigator.vibrate(120); } catch (x) { }
-            const d = $('wlt-dots'); if (d && d.animate) d.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-12px)' }, { transform: 'translateX(12px)' }, { transform: 'translateX(-8px)' }, { transform: 'translateX(0)' }], { duration: 320 });
-            if (tries2 >= 5) { lockUntil = Date.now() + 30000; tries2 = 0; if (msg) msg.textContent = 'Too many tries. Wait 30s'; } else if (msg) msg.textContent = 'Wrong PIN, try again';
-            setTimeout(paint, 330);
-        }
+    let v = '', lock = false, dead = false, off = null; const def = me().replace(/\D/g, '').slice(0, 4), dots = [].slice.call(root.querySelectorAll('#wlt-dots i'));
+    const paint = () => { for (let i = 0; i < dots.length; i++) dots[i].style.background = i < v.length ? '#fff' : 'transparent'; };
+    const say = t => { const m = $('wlt-msg'); if (m) m.textContent = t; };
+    const stop = () => { dead = true; if (off) off(); document.removeEventListener('keydown', key); };
+    const finish = (ok, bad) => {
+        if (dead) return; if (!root.isConnected) return stop();
+        if (bad) { v = ''; paint(); say('Could not check PIN. Check your connection.'); return; }
+        if (ok) { stop(); tries2 = 0; return onOk(); }
+        tries2++; v = ''; try { navigator.vibrate && navigator.vibrate(120); } catch (x) { }
+        const d = $('wlt-dots'); if (d && d.animate) d.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-12px)' }, { transform: 'translateX(12px)' }, { transform: 'translateX(-8px)' }, { transform: 'translateX(0)' }], { duration: 320 });
+        if (tries2 >= 5) { lockUntil = Date.now() + 30000; tries2 = 0; say('Too many tries. Wait 30s'); } else say('Wrong PIN, try again');
+        setTimeout(paint, 330);
     };
-    root.addEventListener('click', h);
+    const check = () => { try { return ph ? hp(v) === ph : (def.length === 4 && v === def); } catch (x) { return null; } };
+    const verify = () => {
+        if (phOk && phFor === me()) { const r = check(); return finish(!!r, r === null); }   // normal case: PIN already loaded, answer at once
+        lock = true; say('Checking...');
+        phLoad().then(() => { lock = false; if (dead) return; if (!phOk) return finish(false, true); const r = check(); finish(!!r, r === null); }, () => { lock = false; finish(false, true); });
+    };
+    const press = k => {
+        if (lock || dead) return;
+        if (Date.now() < lockUntil) { say('Too many tries. Wait ' + Math.ceil((lockUntil - Date.now()) / 1000) + 's'); return; }
+        if (k === 'x') v = v.slice(0, -1); else if (v.length < 4) v += k; else return;
+        paint(); if (v.length === 4) verify();
+    };
+    function key(e) { if (!root.isConnected) return stop(); const a = document.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return; if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('x'); }   // phone keyboard / computer keyboard also works
+    off = tapKeys(root, press); document.addEventListener('keydown', key);
 }
 // ---------- Change wallet PIN: verify with the student's LOGIN PASSWORD (no OTP), then set + confirm a new 4-digit PIN ----------
 const cpCss = () => { if ($('wlt-cp-css')) return; const st = document.createElement('style'); st.id = 'wlt-cp-css'; st.textContent = `
@@ -22475,14 +22573,14 @@ function cpPin(stage, first) {
     const o = ov(head('window.wltOvBack()', 'CHANGE PIN') + `<div class="wl-mid wl-pinbox">${coin(56)}${ttl(stage === 1 ? 'NEW PIN' : 'CONFIRM PIN')}<div id="wlt-msg" style="font-size:12px;color:rgba(255,255,255,.55);font-weight:700;min-height:16px">${stage === 1 ? 'Choose a new 4-digit PIN' : 'Enter the new PIN again'}</div>${dotsH}${padH()}</div>`);
     if (!o) return; let v = '', busy = false;
     const paint = () => o.querySelectorAll('#wlt-dots i').forEach((d, i) => { d.style.background = i < v.length ? '#fff' : 'transparent'; });
-    o.addEventListener('click', async e => {
-        const b = e.target.closest('[data-k]'); if (!b || busy) return; const k = b.getAttribute('data-k'), msg = $('wlt-msg');
+    tapKeys(o, async k => {
+        if (busy) return; const msg = $('wlt-msg');
         if (k === 'x') v = v.slice(0, -1); else if (v.length < 4) v += k; paint();
         if (v.length < 4) return;
         if (stage === 1) { setTimeout(() => cpPin(2, v), 160); busy = true; return; }
         if (v !== first) { v = ''; paint(); try { navigator.vibrate && navigator.vibrate(120); } catch (x) { } if (msg) msg.textContent = 'PINs did not match. Start again.'; busy = true; setTimeout(() => cpPin(1, ''), 900); return; }
         busy = true; if (msg) msg.textContent = 'Saving...';
-        try { const hh = hp(v); await setDoc(wRef(), { pinHash: hh, pinAt: Date.now(), updatedAt: Date.now() }, { merge: true }); ph = hh; phOk = true; window.wltHome(); if (window.showToast) window.showToast('PIN changed', 'Your wallet PIN has been updated.', 'success'); }
+        try { const hh = hp(v); await setDoc(wRef(), { pinHash: hh, pinAt: Date.now(), updatedAt: Date.now() }, { merge: true }); ph = hh; phOk = true; phFor = me(); phAt = Date.now(); window.wltHome(); if (window.showToast) window.showToast('PIN changed', 'Your wallet PIN has been updated.', 'success'); }
         catch (x) { console.error('Wallet PIN save', x); busy = false; v = ''; paint(); if (msg) msg.textContent = 'Could not save. Check your connection.'; }
     });
 }
@@ -22532,7 +22630,7 @@ const CSS = `:root{--wl-top:max(3rem,env(safe-area-inset-top,0px))}html.is-table
 @media (orientation:landscape) and (max-height:400px){.wl-pinbox>span:first-child{display:none!important}}
 .wl-card{perspective:1100px;width:100%}.wl-in{display:grid;transform-style:preserve-3d;transition:transform .7s cubic-bezier(.3,.7,.2,1)}.wl-in.flip{transform:rotateY(180deg)}
 .wl-face{--px:clamp(14px,4.5vw,20px);grid-area:1/1;position:relative;box-sizing:border-box;border-radius:26px;padding:clamp(14px,4.2vw,20px) var(--px) 0;text-align:center;display:flex;flex-direction:column;align-items:center;overflow:hidden;background:radial-gradient(120% 90% at 0% 0%,rgba(245,158,11,.34),transparent 55%),radial-gradient(110% 90% at 100% 100%,rgba(244,63,94,.30),transparent 55%),linear-gradient(145deg,#2a1c52,#150d2b);border:1px solid rgba(255,255,255,.16);box-shadow:0 18px 40px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.2);backface-visibility:hidden;-webkit-backface-visibility:hidden}
-.wl-glow{position:absolute;inset:-40% -30%;pointer-events:none;background:linear-gradient(115deg,transparent 42%,rgba(255,255,255,.1) 50%,transparent 58%);transform:translateX(-60%);animation:wlsheen 7s ease-in-out infinite}@keyframes wlsheen{0%,55%{transform:translateX(-60%)}100%{transform:translateX(60%)}}
+.wl-glow{position:absolute;inset:-40% -30%;pointer-events:none;background:linear-gradient(115deg,transparent 42%,rgba(255,255,255,.1) 50%,transparent 58%);transform:translateX(-60%);animation:wlsheen 7s ease-in-out 2}@keyframes wlsheen{0%,55%{transform:translateX(-60%)}100%{transform:translateX(60%)}}
 .wl-brand{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;height:30px;font-size:8px;font-weight:900;letter-spacing:.24em;color:rgba(255,255,255,.75)}
 .wl-mainbal{margin:auto 0;padding:clamp(8px,3vw,16px) 0;width:100%}.wl-lbl{display:block;font-size:8px;font-weight:900;letter-spacing:.26em;color:#fcd34d;margin-bottom:8px}
 .wl-balrow{display:flex;align-items:center;justify-content:center;gap:12px;min-width:0}.wl-bal{font-size:clamp(40px,13vw,58px);font-weight:900;font-style:italic;line-height:1;text-shadow:none;min-width:0}
@@ -22595,18 +22693,52 @@ const CSS2 = `#wlt{animation:wlFade .25s ease both}@keyframes wlFade{from{opacit
 .wl-pane{scroll-behavior:smooth}.st-tabs{position:sticky;top:0;z-index:2;background:rgba(21,13,43,.92);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}.st-tab{transition:color .2s,border-color .2s}
 .st-card{transition:transform .2s cubic-bezier(.2,.8,.2,1),filter .2s}.st-card:hover{transform:translateY(-3px);filter:brightness(1.1)}.st-grid{gap:12px}
 @media (prefers-reduced-motion:reduce){#wlt,.wl-slide,.wl-sk{animation:none}.st-card{transition:none}}`;
-const ensureCss = () => { if (!$('wlt-css')) { const s = document.createElement('style'); s.id = 'wlt-css'; s.textContent = CSS + CSS2 + CSS3; document.head.appendChild(s); } };
-async function more() { if (mb) return; mb = true; try { await moreRun(); } finally { mb = false; } }
-async function moreRun() {
+const CSS4 = `html.wlt-on #student-view{visibility:hidden}
+.wl-k,.wl-ib,.wl-qa button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+.wl-k{transition:none}
+.wl-rules,.st-tabs{-webkit-backdrop-filter:none;backdrop-filter:none}
+.wl-err{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin:10px 0;padding:12px;border-radius:14px;font-size:12px;font-weight:800;color:#fcd34d;background:rgba(251,191,36,.1);border:1px dashed rgba(251,191,36,.4);touch-action:manipulation}`;
+const ensureCss = () => { if (!$('wlt-css')) { const s = document.createElement('style'); s.id = 'wlt-css'; s.textContent = CSS + CSS2 + CSS3 + CSS4; document.head.appendChild(s); } };
+// ---------- balance, history, QR helpers ----------
+const showBal = (n, from) => {   // show the balance; count up from "from" when it changed
+    curBal = window.__wltBalance = n; cancelAnimationFrame(balT); const el = $('wlt-bal'); if (!el) return; el.style.color = n < 0 ? '#fb7185' : '#fff';
+    if (typeof from !== 'number' || from === n) { el.textContent = n; return; }
+    const t0 = performance.now(), step = t => { const e = $('wlt-bal'); if (!e) return; const k = Math.min(1, (t - t0) / 500); e.textContent = k < 1 ? Math.round(from + (n - from) * (1 - Math.pow(1 - k, 3))) : n; if (k < 1) balT = requestAnimationFrame(step); };
+    balT = requestAnimationFrame(step);
+};
+async function loadBal() { try { const w = await getDoc(wRef()), b = w.exists() ? (w.data().balance || 0) : 0; showBal(b, 0); } catch (e) { const el = $('wlt-bal'); if (el && el.textContent === '--') el.textContent = '?'; } }
+let _qr = { m: '', s: '' };
+const qrCached = () => { const m = me(); if (!m) return ''; if (_qr.m !== m) { try { _qr = { m: m, s: qrSvg('exama:' + m) }; } catch (e) { _qr = { m: '', s: '' }; return ''; } } return _qr.s; };   // QR is made once, not on every open
+function refreshHist() { clearTimeout(hT); hT = setTimeout(() => { try { if (!$('wlt-rows')) return; hGen++; lastDoc = null; hDone = false; hErr = false; lastDay = ''; mb = false; more(); } catch (e) { } }, 250); }
+window.wltHistRetry = function () { const r = $('wlt-rows'); if (r) { const e = r.querySelector('.wl-err'); if (e) e.remove(); } hErr = false; more(); };
+// FIX: more() could start twice at once (old load + new load wrote into the same list = missing / doubled rows). Every load now has a number (hGen); an old load is thrown away.
+async function more() { if (mb) return; mb = true; const gen = hGen; try { await moreRun(gen); } catch (e) { } finally { if (gen === hGen) mb = false; } }
+async function moreRun(gen) {
     const rows = $('wlt-rows'); if (!rows || hDone) return;
+    const fresh = !lastDoc; let ld = fresh ? '' : lastDay, html = '', got = 0;
     try {
-        const q = lastDoc ? query(collection(db, COL('wallets'), me(), 'tx'), orderBy('ts', 'desc'), startAfter(lastDoc), limit(PAGE)) : query(collection(db, COL('wallets'), me(), 'tx'), orderBy('ts', 'desc'), limit(PAGE));
-        const sn = await getDocs(q); if (!lastDoc) { rows.innerHTML = ''; lastDay = ''; }
-        sn.forEach(d => { const x = d.data(); if (x.kind) return; const l = dayLab(x); if (l !== lastDay) { rows.insertAdjacentHTML('beforeend', sep(l)); lastDay = l; } rows.insertAdjacentHTML('beforeend', row(x)); }); if (sn.docs.length) lastDoc = sn.docs[sn.docs.length - 1];
-        if (sn.docs.length < PAGE) hDone = true;
-        if (!rows.children.length) rows.innerHTML = '<p style="text-align:center;padding:40px 10px;font-size:12px;font-weight:800;color:rgba(255,255,255,.4)">No coins yet. Complete your goals to earn.</p>';
-    } catch (e) { if (!rows.children.length || !lastDoc) rows.innerHTML = '<p style="text-align:center;padding:40px 10px;font-size:12px;font-weight:800;color:rgba(255,255,255,.4)">Could not load history. Check your internet.</p>'; hDone = true; }
-    if (io && !hDone) { const e = $('wlt-end'); if (e) { io.unobserve(e); io.observe(e); } }
+        // immunity items are not shown in the history: if a whole page is only items, keep reading (max 6 pages) instead of showing an empty list
+        for (let g = 0; g < 6 && !hDone && !got; g++) {
+            const base = collection(db, COL('wallets'), me(), 'tx');
+            const sn = await getDocs(lastDoc ? query(base, orderBy('ts', 'desc'), startAfter(lastDoc), limit(PAGE)) : query(base, orderBy('ts', 'desc'), limit(PAGE)));
+            if (gen !== hGen || !$('wlt-rows')) return;   // an older load: drop it
+            sn.forEach(d => { const x = d.data(); if (x.kind) return; got++; const l = dayLab(x); if (l !== ld) { html += sep(l); ld = l; } html += row(x); });
+            if (sn.docs.length) lastDoc = sn.docs[sn.docs.length - 1];
+            if (sn.docs.length < PAGE) hDone = true;
+        }
+        const r = $('wlt-rows'); if (!r) return;
+        if (fresh) r.innerHTML = ''; else { const e = r.querySelector('.wl-empty,.wl-err'); if (e) e.remove(); }   // old list is replaced only when the new one has arrived (no blank flash)
+        if (html) r.insertAdjacentHTML('beforeend', html);   // one insert for the whole page
+        lastDay = ld; hErr = false;
+        if (hDone && !r.querySelector('.wl-row')) r.innerHTML = '<p class="wl-empty" style="text-align:center;padding:40px 10px;font-size:12px;font-weight:800;color:rgba(255,255,255,.4)">No coins yet. Complete your goals to earn.</p>';
+    } catch (e) {
+        if (gen !== hGen) return;
+        console.warn('wallet history', e); hErr = true; const r = $('wlt-rows');
+        // FIX (loop): on an error the list used to re-trigger itself again and again. Now it stops and shows a Retry button.
+        if (r && (fresh ? !r.querySelector('.wl-row') : true)) { if (fresh) r.innerHTML = ''; const o = r.querySelector('.wl-err'); if (o) o.remove(); r.insertAdjacentHTML('beforeend', '<button type="button" class="wl-err" onclick="window.wltHistRetry()"><i class="fa-solid fa-rotate"></i>Could not load history. Tap to retry</button>'); }
+        return;
+    }
+    if (io && !hDone && !hErr) { const e = $('wlt-end'); if (e) { io.unobserve(e); io.observe(e); } }
 }
 // ---------- ranking (trophy button in the wallet header) ----------
 const rkCss = () => { if ($('wlt-rk-css')) return; const e = document.createElement('style'); e.id = 'wlt-rk-css'; e.textContent = `
@@ -22619,23 +22751,42 @@ const rkCss = () => { if ($('wlt-rk-css')) return; const e = document.createElem
 .rk-row .r{width:30px;text-align:center;font-weight:900;font-size:14px;color:rgba(255,255,255,.55)}.rk-row .nm{flex:1;min-width:0;font-size:13px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rk-row .cn{font-size:16px;font-weight:900;color:#fcd34d}
 @media (prefers-reduced-motion:reduce){.rk-bar{animation:none}}`; document.head.appendChild(e); };
 const rkOpen = m => 'onclick="window.wltOpenProfile(\'' + String(m).replace(/\W/g, '') + '\')"';
+const rkSk = () => '<div class="wl-sk" style="height:84px"></div><div class="wl-sk" style="height:150px"></div>' + '<div class="wl-sk"></div>'.repeat(3);
+const rkMsg = (t, retry) => '<p style="text-align:center;padding:40px 10px;font-size:12px;font-weight:800;color:rgba(255,255,255,.4)">' + t + '</p>' + (retry ? '<div style="text-align:center"><button type="button" class="wl-btn y sm" onclick="window.wltRankRefresh()"><i class="fa-solid fa-rotate"></i>Try again</button></div>' : '');
+// ONE read of every wallet in the class, straight from the server (the saved copy on the phone is used only when offline, and then we say so)
+async function rkFetch() {
+    const col = query(collection(db, COL('wallets')), limit(500)); let sn = null, err = null;
+    try { sn = await Promise.race([getDocsFromServer(col), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 9000))]); } catch (e) { err = e; }
+    if (!sn) { try { sn = await getDocs(col); } catch (e) { throw err || e; } }
+    const bal = {}; sn.forEach(d => { const w = d.data() || {}, n = typeof w.balance === 'number' ? w.balance : (parseFloat(w.balance) || 0); bal[String(w.mobile || d.id)] = n; });
+    return { bal: bal, cache: !!(sn.metadata && sn.metadata.fromCache) };
+}
 async function loadRank(force) {
-    const box = $('wlt-rank'); if (!box) return; if (rankHtml && !force) { box.innerHTML = rankHtml; return; }
-    box.innerHTML = '<div class="wl-sk" style="height:84px"></div><div class="wl-sk" style="height:150px"></div>' + '<div class="wl-sk"></div>'.repeat(3);
+    const box = $('wlt-rank'); if (!box) return; const gen = ++rkGen;
+    if (rankHtml && !force && Date.now() - rankAt < 30000) { box.innerHTML = rankHtml; return; }
+    box.innerHTML = rankHtml || rkSk();   // the last list stays visible while the new one loads
     try {
-        const sn = await getDocs(query(collection(db, COL('wallets')), orderBy('balance', 'desc'), limit(50))), L = [];
-        sn.forEach(d => { const w = d.data(), m = String(w.mobile || d.id), s = (window.studentsDB || []).find(z => String(z.mobile) === m); L.push({ mobile: m, name: s ? s.name : 'Student ' + m.slice(-4), balance: w.balance || 0 }); });
+        const R = await rkFetch(); if (gen !== rkGen || !$('wlt-rank')) return;
+        // FIX: the list is built from the CLASS LIST, not from the wallets that happen to have a "balance" field. Before, a student whose wallet had no balance yet (never earned a coin, or only a PIN / immunity saved) was missing from the ranking.
+        const mm = me(), roster = (window.studentsDB || []).filter(s => s && s.mobile), L = [], seen = {};
+        roster.forEach(s => { const m = String(s.mobile); if (seen[m]) return; seen[m] = 1; L.push({ mobile: m, name: s.name || ('Student ' + m.slice(-4)), balance: R.bal[m] || 0 }); });
+        if (!roster.length) Object.keys(R.bal).forEach(m => { seen[m] = 1; L.push({ mobile: m, name: 'Student ' + m.slice(-4), balance: R.bal[m] }); });
+        if (mm && !seen[mm]) L.push({ mobile: mm, name: stu().name || 'You', balance: typeof R.bal[mm] === 'number' ? R.bal[mm] : curBal });
+        L.sort((a, b) => b.balance - a.balance || String(a.name).localeCompare(String(b.name)));
         L.forEach((x, i) => { x.rank = i && x.balance === L[i - 1].balance ? L[i - 1].rank : i + 1; });
-        const mi = L.findIndex(x => x.mobile === me()), mine = mi > -1 ? L[mi] : null, bal = mine ? mine.balance : curBal, rk = mine ? mine.rank : '50+';
-        const above = mine ? L.slice(0, mi).reverse().find(x => x.balance > bal) : L.length ? L[L.length - 1] : null;
-        const hint = mine && mine.rank === 1 ? 'You are leading the class' : above ? (above.balance - bal + 1) + ' more coins to pass ' + esc(above.name) : 'Earn coins to enter the top 50';
-        let h = `<div class="rk-me"><span class="n">#${rk}</span><div style="min-width:0"><small>YOUR RANK</small><b>${hint}</b></div><div class="c">${coin(24)}${bal}</div></div>`;
-        const T = L.slice(0, 3), C = ['linear-gradient(180deg,#fde68a,#f59e0b)', 'linear-gradient(180deg,#f1f5f9,#94a3b8)', 'linear-gradient(180deg,#fdba74,#c2410c)'], H = [104, 78, 58];
-        if (T.length) h += '<div class="rk-pod">' + [1, 0, 2].filter(i => T[i]).map(i => { const x = T[i]; return `<div class="rk-p" role="button" tabindex="0" ${rkOpen(x.mobile)} style="--r:${C[i]}"><span class="ring">${i === 0 ? '<i class="fa-solid fa-crown cr"></i>' : ''}${av(x.mobile, x.name, i === 0 ? 64 : 52)}</span><span class="nm">${esc(x.name)}${x.mobile === me() ? ' (You)' : ''}</span><span class="cn">${x.balance}</span><div class="rk-bar" style="height:${H[i]}px">${x.rank}</div></div>`; }).join('') + '</div>';
-        h += L.slice(3).map(x => `<div class="rk-row${x.mobile === me() ? ' me' : ''}" role="button" tabindex="0" ${rkOpen(x.mobile)} onkeydown="if(event.key==='Enter')this.click()"><span class="r">${x.rank}</span>${av(x.mobile, x.name, 38)}<span class="nm">${esc(x.name)}${x.mobile === me() ? ' (You)' : ''}</span><span class="cn">${x.balance}</span><i class="fa-solid fa-chevron-right" style="font-size:10px;color:rgba(255,255,255,.3)"></i></div>`).join('');
-        if (mine ? 0 : L.length) h += '<div style="text-align:center;font-size:10px;color:rgba(255,255,255,.35);margin:4px 0 8px">\u00b7 \u00b7 \u00b7</div>' + `<div class="rk-row me"><span class="r">50+</span>${av(me(), stu().name || 'You', 38)}<span class="nm">${esc(stu().name || 'You')} (You)</span><span class="cn">${bal}</span></div>`;
-        rankHtml = L.length ? h : '<p style="text-align:center;padding:40px 10px;font-size:12px;font-weight:800;color:rgba(255,255,255,.4)">No ranking yet. Earn coins to appear here.</p>'; box.innerHTML = rankHtml;
-    } catch (e) { box.innerHTML = '<p style="text-align:center;padding:40px 10px;font-size:12px;font-weight:800;color:rgba(255,255,255,.4)">Could not load ranking. Check your internet.</p>'; }
+        const mi = L.findIndex(x => x.mobile === mm), mine = mi > -1 ? L[mi] : null, bal = mine ? mine.balance : curBal, rk = mine ? mine.rank : '-';
+        const above = mine ? L.slice(0, mi).reverse().find(x => x.balance > bal) : null;
+        const hint = mine && mine.rank === 1 ? 'You are leading the class' : above ? (above.balance - bal + 1) + ' more coins to pass ' + esc(above.name) : 'Earn coins to climb the ranking';
+        let h = R.cache ? '<div class="st-tip" style="margin-bottom:10px"><i class="fa-solid fa-wifi"></i>You are offline. This is the last saved ranking; tap refresh when you are online.</div>' : '';
+        h += `<div class="rk-me"><span class="n">#${rk}</span><div style="min-width:0"><small>YOUR RANK</small><b>${hint}</b></div><div class="c">${coin(24)}${bal}</div></div>`;
+        const T3 = L.slice(0, 3), C = ['linear-gradient(180deg,#fde68a,#f59e0b)', 'linear-gradient(180deg,#f1f5f9,#94a3b8)', 'linear-gradient(180deg,#fdba74,#c2410c)'], H = [104, 78, 58];
+        if (T3.length) h += '<div class="rk-pod">' + [1, 0, 2].filter(i => T3[i]).map(i => { const x = T3[i]; return `<div class="rk-p" role="button" tabindex="0" ${rkOpen(x.mobile)} style="--r:${C[i]}"><span class="ring">${i === 0 ? '<i class="fa-solid fa-crown cr"></i>' : ''}${av(x.mobile, x.name, i === 0 ? 64 : 52)}</span><span class="nm">${esc(x.name)}${x.mobile === mm ? ' (You)' : ''}</span><span class="cn">${x.balance}</span><div class="rk-bar" style="height:${H[i]}px">${x.rank}</div></div>`; }).join('') + '</div>';
+        h += L.slice(3).map(x => `<div class="rk-row${x.mobile === mm ? ' me' : ''}" role="button" tabindex="0" ${rkOpen(x.mobile)} onkeydown="if(event.key==='Enter')this.click()"><span class="r">${x.rank}</span>${av(x.mobile, x.name, 38)}<span class="nm">${esc(x.name)}${x.mobile === mm ? ' (You)' : ''}</span><span class="cn">${x.balance}</span><i class="fa-solid fa-chevron-right" style="font-size:10px;color:rgba(255,255,255,.3)"></i></div>`).join('');
+        rankHtml = L.length ? h : rkMsg('No ranking yet. Earn coins to appear here.'); rankAt = R.cache ? 0 : Date.now(); box.innerHTML = rankHtml;
+    } catch (e) {
+        if (gen !== rkGen || !$('wlt-rank')) return; console.warn('wallet ranking', e);
+        if (rankHtml) { try { window.showToast && window.showToast('Ranking', 'Could not refresh. Showing the last list.', 'error'); } catch (x) { } box.innerHTML = rankHtml; } else box.innerHTML = rkMsg('Could not load ranking. Check your internet.', 1);
+    }
 }
 window.wltRankRefresh = () => loadRank(true);
 window.wltRank = function () { if (!isFirebaseConfigured) return; rkCss(); ov(head('window.wltBack()', 'COIN RANKING', '<button type="button" class="wl-ib" onclick="window.wltRankRefresh()" aria-label="Refresh ranking"><i class="fa-solid fa-rotate"></i></button>') + '<div id="wlt-rank" class="wl-pane" style="width:100%;max-width:440px;margin-top:16px"></div>'); loadRank(); };
@@ -22669,7 +22820,7 @@ async function payScreen(peer) {
     const o = ov(head('window.wltScan()', 'PAY') + `<div class="wl-mid" style="gap:6px"><span style="width:64px;height:64px;border-radius:50%;overflow:hidden;background:linear-gradient(135deg,#6366f1,#a855f7);display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:900">${u ? `<img alt="" src="${esc(u)}" onerror="this.remove()" style="width:100%;height:100%;object-fit:cover">` : ini}</span><div style="font-size:11px;color:rgba(255,255,255,.5);font-weight:700;margin-top:6px">Paying</div><div style="font-size:19px;font-weight:900">${esc(peer.name)}</div><div style="font-size:11px;color:rgba(255,255,255,.4);font-weight:700">Mobile ••••${esc(peer.mobile.slice(-4))}</div><div style="display:flex;align-items:center;gap:10px;margin:14px 0 2px">${coin(34)}<span id="wlt-amt" style="font-size:46px;font-weight:900;line-height:1">0</span></div><div id="wlt-pm" style="font-size:12px;font-weight:700;color:rgba(255,255,255,.5);height:16px"></div>${padH('sm')}<button type="button" id="wlt-pay" class="wl-send" style="margin-top:14px;width:240px" disabled>Pay</button></div>`);
     if (!o) return;
     const upd = () => { const n = +a || 0, pm = $('wlt-pm'), b = $('wlt-pay'); if (!pm) return; $('wlt-amt').textContent = a || '0'; pm.textContent = n > curBal ? 'Balance now ' + curBal + ' · after paying ' + (curBal - n) : 'Balance: ' + curBal + ' coins'; pm.style.color = n > curBal ? '#fcd34d' : 'rgba(255,255,255,.5)'; b.disabled = !(n > 0); };
-    o.addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (!b) return; const k = b.getAttribute('data-k'); if (k === 'x') a = a.slice(0, -1); else if (a.length < 6) a = (a + k).replace(/^0+/, ''); upd(); });
+    tapKeys(o, k => { if (k === 'x') a = a.slice(0, -1); else if (a.length < 6) a = (a + k).replace(/^0+/, ''); upd(); });
     $('wlt-pay').onclick = () => pinStep(peer, +a); upd();
     try { const w = await getDoc(wRef()); curBal = w.exists() ? (w.data().balance || 0) : 0; window.__wltBalance = curBal; upd(); } catch (e) { }
 }
@@ -22765,10 +22916,10 @@ async function doPay(peer, n) {
         ov(`<div class="wl-mid"><div class="wl-ok bad"><i class="fa-solid fa-xmark"></i></div><div style="font-size:20px;font-weight:900;margin-top:8px">Payment failed</div><div style="font-size:12px;font-weight:700;color:rgba(255,255,255,.6)">${e && e.message === 'LOW' ? 'You do not have enough coins.' : 'Nothing was deducted. Check your internet and try again.'}</div><button type="button" class="wl-send" style="margin-top:22px;width:200px" onclick="window.wltOvBack()">Close</button></div>`);
     }
 }
-window.wltDone = function () { window.wltHome(); window.wltFlip(0); const r = $('wlt-rows'); if (r) { lastDoc = null; hDone = false; lastDay = ''; r.innerHTML = ''; more(); } };
+window.wltDone = function () { window.wltHome(); window.wltFlip(0); refreshHist(); };
 async function showWallet() {
-    const p = $('wlt'); if (!p) return; lastDoc = null; hDone = false; rankHtml = ''; mb = false; lastDay = ''; if (io) { io.disconnect(); io = null; }
-    const qr = me() ? qrSvg('exama:' + me()) : '';
+    const p = $('wlt'); if (!p) return; hGen++; rkGen++; lastDoc = null; hDone = false; hErr = false; rankHtml = ''; mb = false; lastDay = ''; if (io) { io.disconnect(); io = null; } cancelAnimationFrame(balT); if (balUnsub) { try { balUnsub(); } catch (e) { } balUnsub = null; }
+    const qr = '';   // the QR code is drawn right after the first paint (below), so the wallet opens at once
     p.innerHTML = `${head('window.closeWallet()', 'MY WALLET', '<span style="display:flex;gap:8px"><button type="button" class="wl-ib" onclick="window.wltRank()" aria-label="Ranking" style="color:#fcd34d"><i class="fa-solid fa-trophy"></i></button></span>')}
 <div class="wl-wrap"><div class="wl-left"><div class="wl-card"><div class="wl-in" id="wlt-flip">
 <div class="wl-face" id="wlt-front"><span class="wl-glow"></span><button type="button" class="wl-qrb" onclick="window.wltFlip(1)" aria-label="Show my QR code"><i class="fa-solid fa-qrcode"></i></button>
@@ -22777,16 +22928,26 @@ async function showWallet() {
 <div class="wl-hold"><div><small>CARD HOLDER</small><b class="truncate">${esc(stu().name || 'Student')}</b></div><div><small>MOBILE</small><b>•••• ${esc(me().slice(-4))}</b></div></div>
 <div class="wl-strap"><div class="wl-rules" id="wlt-rules" aria-hidden="true" onclick="window.wltRules(0)"><div class="wl-cell up"><b>+5</b><span class="wl-ics"><i class="fa-solid fa-person-running" role="img" title="Daily run goal" aria-label="Daily run goal"></i><i class="fa-solid fa-book-open" role="img" title="4h study done" aria-label="4h study done"></i><i class="fa-solid fa-bullseye" role="img" title="Exam score goal" aria-label="Exam score goal"></i><i class="fa-solid fa-trophy" role="img" title="Exam topper" aria-label="Exam topper"></i></span><em>Goals</em></div><div class="wl-cell bn"><b>+2</b><span class="wl-ics"><i class="fa-solid fa-star" role="img" title="Bonus for going past the run or study goal" aria-label="Bonus for going past the run or study goal"></i></span><em>Extra bonus</em></div><div class="wl-cell dn"><b>−10</b><span class="wl-ics"><i class="fa-solid fa-person-running" role="img" title="Absent on run goal" aria-label="Absent on run goal"></i><i class="fa-solid fa-book-open" role="img" title="Absent in a study session: −10 for each session (Morning, Afternoon, Evening)" aria-label="Absent in a study session: minus 10 for each session"></i><i class="fa-solid fa-file-circle-xmark" role="img" title="Failed exam" aria-label="Failed exam"></i></span><em>Absent/Fail</em></div><div class="wl-sun"><i class="fa-solid fa-sun"></i>No penalty on Sundays</div><button type="button" class="wl-chpin" onclick="event.stopPropagation();window.wltChangePin()"><i class="fa-solid fa-key"></i>Change Wallet PIN<i class="fa-solid fa-chevron-right"></i></button></div><button type="button" class="wl-rulebtn" id="wlt-rbtn" aria-expanded="false" aria-controls="wlt-rules" onclick="window.wltRules()"><i class="fa-solid fa-circle-info"></i>Wallet Rules<i class="fa-solid fa-chevron-up wl-rc"></i></button></div></div>
 <div class="wl-face wl-back" id="wlt-back" style="pointer-events:none"><button type="button" class="wl-qrb" onclick="window.wltFlip(0)" aria-label="Back to card"><i class="fa-solid fa-rotate-left"></i></button>
-<div class="wl-qr">${qr}</div><div class="truncate" style="font-size:14px;font-weight:900;max-width:80%">${esc(stu().name || 'My QR')}</div><div style="font-size:10px;font-weight:700;color:rgba(255,255,255,.5)">Show this QR to receive coins</div>
+<div class="wl-qr" id="wlt-qr">${qr}</div><div class="truncate" style="font-size:14px;font-weight:900;max-width:80%">${esc(stu().name || 'My QR')}</div><div style="font-size:10px;font-weight:700;color:rgba(255,255,255,.5)">Show this QR to receive coins</div>
 <button type="button" class="wl-send" style="margin-top:6px" onclick="window.wltScan()"><i class="fa-solid fa-paper-plane"></i>Send Coin</button></div></div></div><div class="wl-qa"><button type="button" onclick="window.wltScan()"><i class="fa-solid fa-paper-plane"></i>Send</button><button type="button" onclick="window.wltFlip(1)"><i class="fa-solid fa-qrcode"></i>Receive</button><button type="button" onclick="window.wltStore()"><i class="fa-solid fa-store"></i>Store</button><button type="button" onclick="window.wltInv()"><i class="fa-solid fa-box-open"></i>Items</button></div><div id="wlt-streak" class="wl-stks"></div></div>
 <div class="wl-right"><div class="wl-hh"><i class="fa-solid fa-clock-rotate-left"></i>History</div><div id="wlt-list" class="wl-pane"><div id="wlt-rows">${'<div class="wl-sk"></div>'.repeat(4)}</div><div id="wlt-end" style="height:2px"></div></div></div></div>`;
     if (!isFirebaseConfigured) { $('wlt-rows').innerHTML = '<p style="text-align:center;padding:40px;font-size:12px;font-weight:800;color:rgba(255,255,255,.4)">Wallet needs the online database.</p>'; $('wlt-bal').textContent = '0'; return; }
     try { wltStreakUI(); } catch (e) { }
+    setTimeout(() => { try { const q = $('wlt-qr'); if (q && !q.firstChild) q.innerHTML = qrCached(); } catch (e) { } }, 0);
     if (window.IntersectionObserver) { io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) more(); }, { root: $('wlt-list'), rootMargin: '0px 0px 120px 0px' }); io.observe($('wlt-end')); }
-    evaluate().catch(() => { }).then(async () => {
-        try { const w = await getDoc(wRef()), bal = w.exists() ? (w.data().balance || 0) : 0, el = $('wlt-bal'); curBal = window.__wltBalance = bal; if (el) { el.style.color = bal < 0 ? '#fb7185' : '#fff'; let i = 0; const sg = bal < 0 ? -1 : 1, st = Math.max(1, Math.ceil(Math.abs(bal) / 18)), t = setInterval(() => { i = Math.min(Math.abs(bal), Math.abs(i) + st) * sg; if ($('wlt-bal')) $('wlt-bal').textContent = i; if (Math.abs(i) >= Math.abs(bal)) clearInterval(t); }, 28); if (!bal) el.textContent = '0'; } } catch (e) { const el = $('wlt-bal'); if (el) el.textContent = '?'; }
-    });
+    // BALANCE: live from the database (the copy saved on the phone arrives first, then the real value). It is no longer stuck on "--" while the daily check runs, and every change (coins earned, received, bought) shows by itself.
+    let first = true, sig0 = '';
+    try {
+        balUnsub = onSnapshot(wRef(), sn => {
+            if (!$('wlt-bal')) return;
+            const w = sn.exists() ? (sn.data() || {}) : {}, b = typeof w.balance === 'number' ? w.balance : (parseFloat(w.balance) || 0), sig = b + '|' + (w.updatedAt || 0);
+            if (first) showBal(b, 0); else if (b !== curBal) showBal(b, curBal);
+            if (!first && sig !== sig0) refreshHist();   // the wallet changed: reload the history list
+            first = false; sig0 = sig;
+        }, () => { loadBal(); });
+    } catch (e) { loadBal(); }
     more();
+    setTimeout(() => { evaluate(true).catch(() => { }); }, 700);   // the daily check runs quietly AFTER the screen is ready; new coins appear by themselves
 }
 // ===== EXAMA STORE: IMMUNITY (buy, use, gift) =====
 const IMT = {
@@ -22810,7 +22971,11 @@ const ALI = { run: ['run', 'combo'], session: ['session', 'combo'], examskip: ['
 const imHasFor = (m, t, ds, key) => { const T = ALI[t] || [t]; return imList(m).some(x => T.indexOf(x.t) > -1 && x.d === ds && (x.s === 'day' || !key || x.k === key)); };
 window.__immHas = (t, ds, key) => imHasFor(me(), t, ds, key);
 window.__immDay = (t, ds) => { const T = ALI[t] || [t]; return imList(me()).some(x => T.indexOf(x.t) > -1 && x.d === ds && x.s === 'day'); };   // a FULL-DAY immunity (partial ones cover one session only)
-function applyImm() { (window.fitnessDB || []).forEach(l => { if (l.isAbsent && imHasFor(l.mobile, 'run', l.date)) l.immune = 1; }); (window.sessionsDB || []).forEach(s => { if (s.status === 'ABSENT' && imHasFor(s.mobile, 'session', s.dateStr, s.sessionType)) { s.status = 'IMMUNE'; s.immune = 1; } }); }
+function applyImm() {   // FIX: runs every 4 seconds; it used to rebuild the immunity list for EVERY absent row. Now once per student.
+    const C = {}, L = m => (C[m] || (C[m] = imList(m))), has = (m, t, ds, key) => { const T = ALI[t] || [t]; return L(m).some(x => T.indexOf(x.t) > -1 && x.d === ds && (x.s === 'day' || !key || x.k === key)); };
+    (window.fitnessDB || []).forEach(l => { if (l.isAbsent && !l.immune && has(l.mobile, 'run', l.date)) l.immune = 1; });
+    (window.sessionsDB || []).forEach(s => { if (s.status === 'ABSENT' && has(s.mobile, 'session', s.dateStr, s.sessionType)) { s.status = 'IMMUNE'; s.immune = 1; } });
+}
 let imSig = '[]';
 async function imPublish() { try { const L = imList(me()), sig = JSON.stringify(L); if (!me() || sig === imSig) return; await setDoc(wRef(), { imms: L, hasImm: L.length > 0 }, { merge: true }); imSig = sig; } catch (e) { console.warn('immunity publish', e); } }
 async function imLoadOthers() { if (!isFirebaseConfigured) return; try { const sn = await getDocs(query(collection(db, COL('wallets')), where('hasImm', '==', true))), n = {}; sn.forEach(d => { const x = d.data(); if (d.id !== me() && Array.isArray(x.imms)) n[d.id] = x.imms; }); Object.keys(IMA).forEach(k => delete IMA[k]); Object.assign(IMA, n); applyImm(); } catch (e) { console.warn('immunity others', e); } }
@@ -23044,6 +23209,7 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
                 if (window.currentRole !== 'student' || !window.loggedInMobile || !isFirebaseConfigured) return;
                 if (window.__absBusy) return; window.__absBusy = true;          // login calls this twice -> only one check at a time
                 try {
+                    await window.rtMigrateMyRuns();     // old runs (Firestore) are copied into the Realtime Database once per student
                     const me = String(window.loggedInMobile), col = window.getCollectionName("fitness_logs");
                     const y = new Date(); y.setDate(y.getDate() - 1);
                     const yStr = window.formatDateDDMMYYYY(y);
@@ -23057,15 +23223,15 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
                     // 2) a run still waiting to upload from this phone
                     try { if (typeof __flRead === 'function' && __flRead().some(x => x && x.obj && String(x.obj.mobile) === me && (x.obj.date === yStr || ((x.obj.timestamp || 0) >= dayStart && (x.obj.timestamp || 0) < dayEnd)))) return; } catch (e) { }
                     // 3) the database itself
-                    const snap = await getDocs(query(collection(db, col), where("mobile", "==", me), where("date", "==", yStr)));
-                    if (!snap.empty) { done(); return; }
+                    const mine = await window.rtRunsOf(me);
+                    if (mine.some(l => l.date === yStr || ((l.timestamp || 0) >= dayStart && (l.timestamp || 0) < dayEnd))) { done(); return; }
 
                     if (window.__immLoad) await window.__immLoad();
                     if (window.__immHas && window.__immHas('run', yStr)) { done(); return; }   // immunity used: no absent mark
 
                     // fixed document id -> even if two phones / two tabs run this, only ONE absent entry can exist
                     const id = 'absent_' + me + '_' + yStr.replace(/[^\w]/g, '-');
-                    await setDoc(doc(db, col, id), { mobile: me, distance: 0, time: 0, pace: 'ABSENT', cals: 0, isAbsent: true, date: yStr, timestamp: y.getTime() });
+                    await window.rtRunPut(id, { mobile: me, distance: 0, time: 0, pace: 'ABSENT', cals: 0, isAbsent: true, date: yStr, timestamp: y.getTime() });
                     done();
                 } catch (e) { console.error("Fitness check error:", e); }
                 finally { window.__absBusy = false; }
@@ -24036,7 +24202,7 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
             // Likes and comments are shared (one Firestore listener), so a like made in one place shows in the other.
             const FH = {
                 profile: {
-                    id: { list: 'mpf-list', more: 'mpf-more', neu: 'mpf-new', note: 'mpf-note' },
+                    id: { list: 'mpf-list', more: 'mpf-more', neu: 'mpf-new', note: 'mpf-note', status: 'mpf-status' },
                     st: () => window.__mp,
                     scope: () => String(window.__mpTarget || window.loggedInMobile || ''),
                     live: () => { const d = window.__mp; return !!d && d.tab === 'feed' && window.location.hash === '#my-profile' && !!document.getElementById('mpf-list'); },
@@ -24046,7 +24212,7 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
                     }
                 },
                 monitor: {
-                    id: { list: 'rmf-list', more: 'rmf-more', neu: 'rmf-new', note: 'rmf-note' },
+                    id: { list: 'rmf-list', more: 'rmf-more', neu: 'rmf-new', note: 'rmf-note', status: 'rmf-status' },
                     st: () => window.__rmf || (window.__rmf = { feedShown: 8, feedRuns: [], feedSig: '', pb: {}, scroll: 0 }),
                     scope: () => '',
                     live: () => window.location.hash === '#fitness' && window.__rmTab === 'feed' && !!document.getElementById('rmf-list'),
@@ -24247,7 +24413,7 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
 
             function feedNotice() {
                 const w = document.getElementById('mpf-note'); if (!w) return;
-                w.innerHTML = FEED.err ? `<div class="mpf-warn">${ico('alert', 16)}<span>Likes and comments are unavailable right now.</span></div>` : '';
+                w.innerHTML = FEED.err ? `<div class="mpf-warn">${ico('alert', 16)}<span>Likes and comments are unavailable right now (${window.escHtml(String(FEED.err))}).</span></div>` : '';
             }
 
             function feedStart() {
@@ -24259,46 +24425,59 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
                     FEED.uC = onSnapshot(query(collection(db, feedCol('run_comments')), orderBy('timestamp', 'desc'), limit(1500)), snap => { FEED.comments = snap.docs.map(x => ({ id: x.id, ...x.data() })); feedPatch(); }, fail);
                 } catch (e) { fail(e); }
             }
-            // RUNS for the feeds - independent of the app-wide list (which only holds the newest 200 records of everybody)
-            //   monitor feed -> everybody's runs of the last 14 days   |   profile feed -> ALL runs of that one student
+            // ===================== RUN FEED ENGINE v2 (rebuilt) =====================
+            // Each feed does three things: (1) get the runs from the cloud, (2) draw them, (3) keep them fresh.
+            //   Run Monitor -> Feed : every student's runs of the last 14 days   (source "all")
+            //   Profile -> Feed     : every run of that ONE student               (source "by")
+            // A status line on top of each feed shows what this phone really knows (how many runs, from how many students,
+            // connected to the cloud or not, error code) so a problem is visible instead of silent. "Refresh" asks the server directly.
+            const RFS = { all: { cache: null, err: '' }, by: { cache: null, err: '' } };
+            const feedKey = h => (h === 'monitor' ? 'all' : 'by');
+            const feedIds = who => { const a = [String(who)]; if (isFinite(Number(who))) a.push(Number(who)); return a; };
+            const rmk = snap => { const a = []; snap.forEach(c => { a.push({ id: c.key, ...c.val() }); }); return a; };
+            const feedQAll = () => rtdbQuery(window.rtRunsRef(), orderByChild('timestamp'), startAt(Date.now() - 14 * 864e5), limitToLast(800));
+            const feedQBy = who => rtdbQuery(window.rtRunsRef(), orderByChild('mobile'), equalTo(String(who)), limitToLast(300));
             function feedRunsStart(h) {
                 if (!isFirebaseConfigured) return;
-                const fail = e => { console.warn('run feed runs', e); FEED.err = (e && e.code) || 'error'; feedNotice(); };
-                const mk = d => ({ id: d.id, ...d.data() });
+                const k = feedKey(h);
+                const bad = e => { console.warn('run feed runs', e); RFS[k].err = (e && e.code) || String((e && e.message) || 'error'); };
+                const ok = (snap, set) => { set(rmk(snap)); RFS[k].cache = false; RFS[k].err = ''; };
                 try {
                     if (h === 'monitor') {
                         if (FEED.uR) return;
-                        FEED.uR = onSnapshot(query(collection(db, feedCol('fitness_logs')), where('timestamp', '>=', Date.now() - 14 * 864e5), orderBy('timestamp', 'desc'), limit(800)), snap => { FEED.rAll = snap.docs.map(mk); }, fail);
+                        FEED.uR = onValue(feedQAll(), sn => ok(sn, a => { FEED.rAll = a; }), bad);
                     } else {
                         const who = FH.profile.scope(); if (!who) return;
                         if (FEED.uP && FEED.pKey === who) return;
                         if (FEED.uP) { try { FEED.uP(); } catch (e) { } FEED.uP = null; }
-                        FEED.pKey = who; FEED.rBy = [];
-                        const ids = [who]; if (isFinite(Number(who))) ids.push(Number(who));
-                        FEED.uP = onSnapshot(query(collection(db, feedCol('fitness_logs')), where('mobile', 'in', ids), limit(300)), snap => { if (FEED.pKey === who) FEED.rBy = snap.docs.map(mk); }, fail);
+                        FEED.pKey = who; FEED.rBy = []; RFS.by.cache = null; RFS.by.err = '';
+                        FEED.uP = onValue(feedQBy(who), sn => { if (FEED.pKey === who) ok(sn, a => { FEED.rBy = a; }); }, bad);
                     }
-                } catch (e) { fail(e); }
+                } catch (e) { bad(e); }
             }
+            function feedStatus() { }   // (the status capsule was removed)
             function feedStop() {
                 try { FEED.uL && FEED.uL(); FEED.uC && FEED.uC(); FEED.uR && FEED.uR(); FEED.uP && FEED.uP(); } catch (e) { }
                 FEED.uL = FEED.uC = FEED.uR = FEED.uP = null; FEED.pKey = ''; FEED.rAll = []; FEED.rBy = []; FEED.on = false; feedWatchStop();
+                RFS.all.cache = RFS.by.cache = null; RFS.all.err = RFS.by.err = '';
             }
             function feedWatchStop(h) { (h ? [h] : Object.keys(FEED.tm)).forEach(k => { clearInterval(FEED.tm[k]); FEED.tm[k] = 0; }); }
+            // every 2 seconds: if the runs changed, new runs simply appear (you are at the top and not typing), otherwise a "New runs" button
             function feedWatch(h) {
                 feedWatchStop(h);
                 FEED.tm[h] = setInterval(() => {
-                    const H = FH[h], d = H.st();
-                    if (!d || !H.live()) return feedWatchStop(h);
+                    const H = FH[h], d = H.st(), lst = document.getElementById(H.id.list);
+                    if (!d || !lst || !document.body.contains(lst)) return feedWatchStop(h);     // this feed is gone from the page
+                    if (!lst.getClientRects().length) return;                                    // hidden for now (other tab): wait
+                    feedStatus();
                     const runs = feedRuns(H.scope());
                     if (feedSig(runs) === d.feedSig) return;
-                    if (!(d.feedRuns || []).length) return feedDraw(h);          // nothing on screen yet (data still loading): just show it
-                    if (runs.length && String(runs[0].mobile) === feedMe() && !(d.feedRuns || []).some(x => x.id === runs[0].id)) return feedDraw(h);   // FIX: your own new run shows up by itself (no "New runs" tap)
-                    const lst = document.getElementById(H.id.list), ae = document.activeElement;
-                    const atTop = !lst || lst.getBoundingClientRect().top > -80, typing = !!(lst && ae && lst.contains(ae) && /^(INPUT|TEXTAREA)$/.test(ae.tagName));
-                    if (atTop && !typing) return feedDraw(h);                    // you are at the top: new runs just appear
+                    const ae = document.activeElement;
+                    const atTop = lst.getBoundingClientRect().top > -80, typing = !!(ae && lst.contains(ae) && /^(INPUT|TEXTAREA)$/.test(ae.tagName));
+                    if (!(d.feedRuns || []).length || (atTop && !typing)) return feedDraw(h);
                     const pill = document.getElementById(H.id.neu);
-                    if (pill) pill.style.display = 'flex';                       // reading further down: "New runs" pill
-                }, 2500);
+                    if (pill) pill.style.display = 'flex';
+                }, 2000);
             }
             // stop listening to Firestore once neither feed is on screen
             function feedIdleCheck() { if (!FH.profile.live() && !FH.monitor.live()) feedStop(); }
@@ -24317,8 +24496,9 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
                 const f = h === 'monitor' && runs.length ? FEED.focus : null;     // opened from a like / comment notification: make sure that run is on the page
                 if (f) { const ix = runs.findIndex(l => feedId(l.id) === f.id); if (ix >= d.feedShown) d.feedShown = ix + 1; }
                 list.innerHTML = runs.length ? runs.slice(0, d.feedShown).map((l, i) => feedCard(l, i, d)).join('')
-                    : `<div class="mpf-emptyst">${ico('activity', 40)}<p>${H.empty()}</p></div>`;
+                    : `<div class="mpf-emptyst">${ico('activity', 40)}<p>${RFS[feedKey(h)].cache === null && !RFS[feedKey(h)].err ? 'Loading runs...' : H.empty()}</p></div>`;
                 feedMoreBtn(h); feedPatch();
+                feedStatus();
                 if (f) feedFocus(f);
             }
             // scroll to the run that a notification was about, flash it, and open its comments for a comment notification
