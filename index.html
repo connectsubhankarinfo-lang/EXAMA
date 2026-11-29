@@ -18947,7 +18947,10 @@ window.__tpPaint = function () {
                     // 1. STUDENTS (Special: Ignore 'modified' to prevent 5s ping refreshes)
                     let firstStudents = true;
                     await new Promise(r => requestAnimationFrame(r));
+                    window.__stuTries = 0;
+                    window.__attachStudents = function () {
                     onSnapshot(collection(db, window.getCollectionName("students")), (snapshot) => {
+                        window.__stuTries = 0; window.__stuNeedsReattach = false;
                         try { window.__arMark && window.__arMark('students'); } catch (e) { }
                         window.studentsDB = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
                         // remember the logged-in student's name so the next start can say "Welcome Back, <name>"
@@ -18960,7 +18963,14 @@ window.__tpPaint = function () {
                             debouncedRefreshUI();
                         }
                         // Note: Online status is now tracked via RTDB presence, not lastActive field changes
+                    }, (err) => {
+                        // FIX: this listener used to stop for good on any error (e.g. started just before the login finished) and the page stayed empty
+                        console.warn('students listener stopped:', err && err.code, err);
+                        window.__stuNeedsReattach = true;
+                        if (auth && auth.currentUser && ++window.__stuTries <= 5) setTimeout(() => { try { window.__attachStudents(); } catch (e) { } }, 3000 * window.__stuTries);
                     });
+                    };
+                    window.__attachStudents();
 
                     // Presence + typing listeners now live in setupPresence() (started after login)
 
@@ -25551,7 +25561,7 @@ function mpDrawTab(tab, body) {
                 (function () {
                     let started = false, wasIn = false; const start = () => { if (!started) { started = true; fetchInitialData(); } };
                     if (isFirebaseConfigured && auth) auth.onAuthStateChanged(u => {
-                        if (u) { wasIn = true; start(); }
+                        if (u) { wasIn = true; start(); try { if (window.__stuNeedsReattach && window.__attachStudents) { window.__stuNeedsReattach = false; window.__attachStudents(); } } catch (e) { } }
                         else if (wasIn && !window.__noReload) { try { ['exama_role', 'exama_mob', 'exama_name'].forEach(k => localStorage.removeItem(k)); } catch (e) { } location.reload(); }
                     }); else start();
                 })();
@@ -25581,6 +25591,7 @@ function mpDrawTab(tab, body) {
                                         return;
                                     }
                                 }
+                                if (savedRole === 'student' && !localStorage.getItem('exama_name')) { try { await window.__loadMyProfile(savedMob); } catch (e) { } }
                                 executeLoginUI(savedRole, savedMob);
                                 hideLoader();
                             } else {
@@ -25594,6 +25605,7 @@ function mpDrawTab(tab, body) {
                                     window.__EXAMA_NATIVE_CREDS = null;
 
                                     // Re-auth successful!
+                                    if (savedRole === 'student' && !localStorage.getItem('exama_name')) { try { await window.__loadMyProfile(savedMob); } catch (e) { } }
                                     executeLoginUI(savedRole, savedMob);
                                     hideLoader();
                                 } catch (e) {
@@ -25670,6 +25682,26 @@ function mpDrawTab(tab, body) {
                 return true;
             };
 
+            // FIX (student shows "Student" + no DP right after login): the big students list needs a moment to arrive, so read THIS
+            // student's own profile document straight away. It fills the name + DP at once and is also the fallback when the full
+            // students list cannot be read. Waits at most 4 s so login is never blocked.
+            window.__loadMyProfile = async function (mob) {
+                try {
+                    if (!isFirebaseConfigured || !mob) return null;
+                    if ((window.studentsDB || []).some(s => s.mobile === mob && s.name)) return null;   // already loaded
+                    const snap = await Promise.race([
+                        getDoc(doc(db, window.getCollectionName("students"), mob)),
+                        new Promise(r => setTimeout(() => r(null), 4000))
+                    ]);
+                    if (!snap || !snap.exists || !snap.exists()) return null;
+                    const me = { id: snap.id, mobile: mob, ...snap.data() };
+                    window.studentsDB = (window.studentsDB || []).filter(s => s.mobile !== mob).concat(me);   // the live list replaces this as soon as it arrives
+                    if (me.name) localStorage.setItem('exama_name', me.name);
+                    if (me.dpUrl) localStorage.setItem('exama_dp_' + mob, me.dpUrl);
+                    return me;
+                } catch (e) { console.warn('own profile load', e); return null; }
+            };
+
             document.getElementById('login-form').addEventListener('submit', async function (e) {
                 e.preventDefault();
                 const mob = document.getElementById('mobile').value.trim();
@@ -25695,6 +25727,7 @@ function mpDrawTab(tab, body) {
                     }
 
                     // Student Login Successful
+                    { const me = await window.__loadMyProfile(mob); if (me && me.name) stu.name = me.name; }   // FIX: name + DP ready before the dashboard is drawn
                     if (stu.name) localStorage.setItem('exama_name', stu.name);   // students list is often not loaded yet at login: never save an empty name
                     localStorage.setItem('exama_role', 'student');
                     localStorage.setItem('exama_mob', mob);
