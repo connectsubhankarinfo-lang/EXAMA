@@ -14990,7 +14990,51 @@ window.__tpPaint = function () {
 
                 // ---------- data ----------
                 const valid = c => c && c.id && c.name && parse(c.start) && Array.isArray(c.tasks) && c.tasks.length && c.tasks.length <= MAX_TASKS;
-                const all = () => { const s = me(); return ((s && s.personalChallenges) || []).filter(valid); };
+                // FIX (2026-11-30): challenges are saved in the Realtime Database (student_challenges/<mobile>), like runs and playlists.
+                // Saving with Firestore updateDoc could wait for ever on a weak network / in the app, so the challenge was never saved.
+                // The old field personalChallenges on the student doc is still read (first time) and kept up to date in the background.
+                // A copy is also kept on this phone (localStorage) so nothing is lost before the server confirms.
+                const CH = { mob: '', rt: undefined, unsub: null };
+                const chPath = m => window.getCollectionName('student_challenges') + '/' + String(m).replace(/[.#$\[\]\/]/g, '_');
+                const chLsKey = m => 'exama_ch_' + m;
+                const chDecode = v => { try { const a = v && typeof v.list === 'string' ? JSON.parse(v.list) : null; return Array.isArray(a) ? a : null; } catch (e) { return null; } };
+                const chLocal = m => { try { const v = JSON.parse(localStorage.getItem(chLsKey(m)) || 'null'); return v && Array.isArray(v.list) ? v : null; } catch (e) { return null; } };
+                function chListen() {
+                    const m = String(window.loggedInMobile || '');
+                    if (m === CH.mob) return;
+                    try { CH.unsub && CH.unsub(); } catch (e) { } CH.unsub = null; CH.rt = undefined; CH.mob = m;
+                    if (!m || window.currentRole === 'admin' || typeof isFirebaseConfigured === 'undefined' || !isFirebaseConfigured || !window.rtdb) return;
+                    try {
+                        CH.unsub = onValue(ref(window.rtdb, chPath(m)), sn => {
+                            if (CH.mob !== m) return;
+                            const v = sn.val(), list = chDecode(v), loc = chLocal(m);
+                            if (list) {
+                                // a newer copy that is still only on this phone wins (and is sent again)
+                                if (loc && loc.at > ((v && v.updatedAt) || 0) && loc.pending) { CH.rt = loc.list; chSend(m, loc.list, loc.at); }
+                                else CH.rt = list;
+                            } else {
+                                // nothing in the Realtime Database yet: take this phone's copy, else the old Firestore field, and copy it over once
+                                const s = me(), legacy = loc ? loc.list : ((s && s.personalChallenges) || null);
+                                CH.rt = legacy || [];
+                                if (legacy && legacy.length) chSend(m, legacy, Date.now());
+                            }
+                            try { paint(); dot(); } catch (e) { }
+                        }, e => { console.warn('challenges listener', e); });
+                    } catch (e) { console.warn('challenges listen', e); }
+                }
+                function chSend(m, list, at) {
+                    const p = set(ref(window.rtdb, chPath(m)), { list: JSON.stringify(list), updatedAt: at, by: m });
+                    p.then(() => { const loc = chLocal(m); if (loc && loc.at === at) { try { localStorage.setItem(chLsKey(m), JSON.stringify({ list: list, at: at, pending: false })); } catch (e) { } } }).catch(e => console.warn('challenge sync', e));
+                    return p;
+                }
+                const raw = () => {
+                    chListen();
+                    if (Array.isArray(CH.rt)) return CH.rt;
+                    const m = String(window.loggedInMobile || ''), loc = m ? chLocal(m) : null;
+                    if (loc) return loc.list;
+                    const s = me(); return (s && s.personalChallenges) || [];
+                };
+                const all = () => raw().filter(valid);
                 const endOf = c => c.days > 0 ? addDays(c.start, c.days - 1) : '';
                 const fullMask = c => (1 << c.tasks.length) - 1;
                 const rOf = (c, d) => c.log && c.log[d] != null ? (c.log[d] >> 10) : 0;
@@ -15004,13 +15048,27 @@ window.__tpPaint = function () {
                 const nextMile = n => MILE.find(m => m > n) || 0;
 
                 async function persist(next) {
-                    const s = me(), prev = s ? s.personalChallenges : undefined, sv = el('ch-save');
-                    if (s) s.personalChallenges = next;
+                    const m = String(window.loggedInMobile || ''), sv = el('ch-save');
+                    if (!m) { toast('Not saved', 'Please log in again and try once more.', 'error'); return false; }
+                    chListen();
+                    const prev = raw(), prevLoc = chLocal(m), at = Date.now(), s = me();
+                    next = JSON.parse(JSON.stringify(next));
+                    CH.rt = next; if (s) s.personalChallenges = next;
+                    try { localStorage.setItem(chLsKey(m), JSON.stringify({ list: next, at: at, pending: true })); } catch (e) { }
                     if (sv) { sv.className = 'tp2-save on'; sv.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Saving'; }
-                    try { if (isFirebaseConfigured) await updateDoc(doc(db, window.getCollectionName("students"), window.loggedInMobile), { personalChallenges: next }); }
-                    catch (e) {
-                        console.error('Challenge save error:', e); if (s) s.personalChallenges = prev; if (sv) sv.className = 'tp2-save';
-                        toast('Not saved', 'Check your connection and try again.', 'error'); paint(); return false;
+                    if (isFirebaseConfigured) {
+                        // old place too (background, never waited for)
+                        try { updateDoc(doc(db, window.getCollectionName("students"), m), { personalChallenges: next }).catch(e => console.warn('challenge old-field save', e)); } catch (e) { }
+                        try {
+                            const w = window.rtdb ? chSend(m, next, at) : Promise.reject(new Error('Realtime Database not ready'));
+                            await Promise.race([w, new Promise(r => setTimeout(r, 8000))]);   // slow network: kept on this phone and sent as soon as it can
+                        } catch (e) {
+                            console.error('Challenge save error:', e);
+                            CH.rt = prev; if (s) s.personalChallenges = prev;
+                            try { if (prevLoc) localStorage.setItem(chLsKey(m), JSON.stringify(prevLoc)); else localStorage.removeItem(chLsKey(m)); } catch (x) { }
+                            if (sv) sv.className = 'tp2-save';
+                            toast('Not saved', (e && e.code === 'PERMISSION_DENIED') || /permission/i.test(String(e && e.message)) ? 'The database refused it (permission). Tell your admin.' : 'Check your connection and try again.', 'error'); paint(); return false;
+                        }
                     }
                     if (sv) { sv.className = 'tp2-save on ok'; sv.innerHTML = '<i class="fa-solid fa-check"></i> Saved'; setTimeout(() => { sv.className = 'tp2-save'; }, 1800); }
                     return true;
@@ -15038,8 +15096,8 @@ window.__tpPaint = function () {
 
                 let sweeping = false;
                 async function sweep() {
-                    if (sweeping || !me()) return false;
-                    const raw = (me().personalChallenges || []);
+                    if (sweeping || !window.loggedInMobile) return false;
+                    const raw = raw();
                     if (!raw.some(c => valid(c) && c.status === 'active' && resolveOld(c, () => true) !== c)) return false;
                     sweeping = true;
                     try {
@@ -15119,7 +15177,7 @@ window.__tpPaint = function () {
                         if (!used) { POP.busy = false; toast('Could not use Immunity', 'Try again or let it break.', 'error'); popBusy(false); return; }
                     }
                     const saved = mode === 'use' || mode === 'active', res = [];
-                    const next = (me().personalChallenges || []).map(c => {
+                    const next = raw().map(c => {
                         if (!valid(c) || !(c.id in POP.m) || !pendingOf(c, ds)) return c;
                         const mask = POP.m[c.id], r = mask === fullMask(c) ? 1 : (saved ? 2 : 3), n = applyDay(c, ds, r, mask);
                         res.push({ name: c.name, r: r, status: n.status, done: stat(n).done }); return n;
@@ -15139,8 +15197,8 @@ window.__tpPaint = function () {
                 let askedFor = '';
                 async function tick() {
                     try {
-                        if (window.currentRole !== 'student' || !window.loggedInMobile || !me() || document.hidden) return;
-                        if (!(me().personalChallenges || []).length) return dot();
+                        if (window.currentRole !== 'student' || !window.loggedInMobile || document.hidden) return;
+                        if (!raw().length) return dot();
                         await sweep(); dot();
                         const y = addDays(today(), -1), h = (window.location.hash || '').replace('#', '');
                         if (askedFor !== today() && all().some(c => pendingOf(c, y)) && !el('ch-pop') && h !== 'active-exam' && h !== 'login' && !el('wlt')
@@ -15194,7 +15252,7 @@ window.__tpPaint = function () {
                     const cs = all(); if (cs.filter(c => c.status === 'active').length >= MAX_ACTIVE) return window.showCustomAlert('One challenge at a time', 'You can run only one challenge at a time. Finish or delete your current one first.', 'warning');
                     if (cs.length >= MAX_ALL) return window.showCustomAlert('List is full', 'Delete an old challenge to make room for a new one.', 'warning');
                     const c = { id: 'ch_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name, start: addDays(today(), F.start), days: days || 0, tasks: F.tasks.slice(), log: {}, status: 'active', best: 0, tries: 1, createdAt: Date.now() };
-                    if (await persist((me().personalChallenges || []).concat([c]))) {
+                    if (await persist(raw().concat([c]))) {
                         el('ch-form').classList.add('hidden'); paint();
                         toast('Challenge started', name + (days ? ' · ' + days + ' days' : ' · no end date'), 'success'); if (navigator.vibrate) try { navigator.vibrate(15); } catch (x) { }
                         const b = el('ch-list'); if (b && b.scrollIntoView) b.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -15203,13 +15261,13 @@ window.__tpPaint = function () {
                 window.__chDelete = async function (id) {
                     const c = all().find(x => x.id === id); if (!c) return;
                     const ok = await window.showCustomConfirm('Delete challenge?', c.name + ' and all its progress will be removed.', 'Delete', 'Cancel', 'danger'); if (!ok) return;
-                    await persist((me().personalChallenges || []).filter(x => !x || x.id !== id)); paint();
+                    await persist(raw().filter(x => !x || x.id !== id)); paint();
                 };
                 window.__chRestart = async function (id) {
                     const c = all().find(x => x.id === id); if (!c) return;
                     if (all().filter(x => x.status === 'active').length >= MAX_ACTIVE) return window.showCustomAlert('One challenge at a time', 'You can run only one challenge at a time. Finish or delete your current one first.', 'warning');
                     const n = { id: 'ch_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: c.name, start: today(), days: c.days, tasks: c.tasks.slice(), log: {}, status: 'active', best: stat(c).best, tries: (c.tries || 1) + 1, createdAt: Date.now() };
-                    if (await persist((me().personalChallenges || []).map(x => x && x.id === id ? n : x))) { paint(); toast('Challenge restarted', c.name + ' · day 1 is today. Best so far: ' + n.best + (n.best === 1 ? ' day' : ' days'), 'success'); }
+                    if (await persist(raw().map(x => x && x.id === id ? n : x))) { paint(); toast('Challenge restarted', c.name + ' · day 1 is today. Best so far: ' + n.best + (n.best === 1 ? ' day' : ' days'), 'success'); }
                 };
                 window.__chCheck = function (d) { if (!window.__chCheckin(d || today(), d && d !== today() ? 'yesterday' : '')) toast('Nothing to check in', 'All your challenges are up to date for that day.', 'info'); };
                 window.__chBuy = function () { if (window.openWallet) { window.openWallet(); toast('Challenge Immunity', 'Open the Store in your wallet and pick the Challenge tab. Price: 300 coins.', 'info'); } };
@@ -24918,18 +24976,65 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
             }
 
             function feedNotice() {
-                const w = document.getElementById('mpf-note'); if (!w) return;
-                w.innerHTML = FEED.err ? `<div class="mpf-warn">${ico('alert', 16)}<span>Likes and comments are unavailable right now (${window.escHtml(String(FEED.err))}).</span></div>` : '';
+                // FIX (2026-11-30): the Run Monitor feed has its own note box (rmf-note); errors used to show only on the profile feed
+                ['mpf-note', 'rmf-note'].forEach(nid => {
+                    const w = document.getElementById(nid); if (!w) return;
+                    w.innerHTML = FEED.err ? `<div class="mpf-warn">${ico('alert', 16)}<span>Likes and comments are unavailable right now (${window.escHtml(String(FEED.err))}).</span></div>` : '';
+                });
+            }
+
+            // FIX (2026-11-30): likes + comments now live in the Realtime Database (run_likes/<runId>_<mobile>, run_comments/<pushId>),
+            // the same place as the runs. In Firestore a write could stay on the phone for ever (weak network / app WebView): the person who
+            // liked or commented saw it, but it never reached the server, so nobody else did. Old Firestore likes/comments are still read
+            // once and shown, and this phone's own old ones (including any that were stuck) are copied into the Realtime Database once.
+            const rtKey = k => String(k == null ? '' : k).replace(/[.#$\[\]\/]/g, '_');
+            const feedRtRef = (n, k) => ref(window.rtdb, feedCol(n) + (k ? '/' + rtKey(k) : ''));
+            const feedSnapArr = sn => { const a = []; sn.forEach(c => { const v = c.val(); if (v && typeof v === 'object') a.push({ id: c.key, ...v }); }); return a; };
+            const feedWait = (p, ms) => { p.catch(e => console.warn('run feed write refused', e)); return Promise.race([p.then(() => 'ok'), new Promise(r => setTimeout(() => r('slow'), ms || 8000))]); };
+            function feedMerge() {
+                const byL = new Map(); (FEED.fsL || []).forEach(x => byL.set(x.id, x)); (FEED.rtL || []).forEach(x => byL.set(x.id, x));
+                const byC = new Map(); (FEED.fsC || []).forEach(x => byC.set(x.id, x)); (FEED.rtC || []).forEach(x => byC.set(x.id, x));
+                FEED.likes = [...byL.values()]; FEED.comments = [...byC.values()];
+            }
+            async function feedLegacyLoad() {
+                if (FEED.fsDone || !db) return; FEED.fsDone = true;
+                try {
+                    const [l, c] = await Promise.all([
+                        getDocs(query(collection(db, feedCol('run_likes')), orderBy('timestamp', 'desc'), limit(1500))),
+                        getDocs(query(collection(db, feedCol('run_comments')), orderBy('timestamp', 'desc'), limit(1500)))
+                    ]);
+                    FEED.fsL = l.docs.map(x => ({ id: rtKey(x.id), _fs: x.id, ...x.data() }));
+                    FEED.fsC = c.docs.map(x => ({ id: rtKey(x.id), _fs: x.id, ...x.data() }));
+                    feedMerge(); feedPatch();
+                    feedLegacyCopy();
+                } catch (e) { console.warn('run feed (old Firestore likes/comments)', e); }
+            }
+            // copy this phone's own Firestore likes/comments into the Realtime Database once, so everybody can see them
+            async function feedLegacyCopy() {
+                const me = feedMe(); if (!me || !FEED.rtReadyL || !FEED.rtReadyC) return;
+                const flag = 'rfMig1_' + feedCol('run_likes') + '_' + me;
+                try { if (localStorage.getItem(flag) === '1') return; } catch (e) { }
+                const haveL = new Set((FEED.rtL || []).map(x => x.id)), haveC = new Set((FEED.rtC || []).map(x => x.id));
+                const strip = x => { const o = Object.assign({}, x); delete o.id; delete o._fs; return JSON.parse(JSON.stringify(o)); };
+                const upL = {}, upC = {};
+                (FEED.fsL || []).forEach(x => { if (String(x.mobile) === me && !haveL.has(x.id)) upL[x.id] = strip(x); });
+                (FEED.fsC || []).forEach(x => { if (String(x.mobile) === me && !haveC.has(x.id)) upC[x.id] = strip(x); });
+                try {
+                    if (Object.keys(upL).length) await update(feedRtRef('run_likes'), upL);
+                    if (Object.keys(upC).length) await update(feedRtRef('run_comments'), upC);
+                    try { localStorage.setItem(flag, '1'); } catch (e) { }
+                } catch (e) { console.warn('run feed copy to Realtime Database', e); }
             }
 
             function feedStart() {
-                if (FEED.on || !isFirebaseConfigured) return;
+                if (FEED.on || !isFirebaseConfigured || !window.rtdb) return;
                 FEED.on = true; FEED.err = '';
-                const fail = e => { console.warn('run feed', e); FEED.err = (e && e.code) || 'error'; feedNotice(); };
+                const fail = e => { console.warn('run feed', e); FEED.err = (e && e.code) || 'error'; feedNotice(); FEED.on = false; try { FEED.uL && FEED.uL(); FEED.uC && FEED.uC(); } catch (x) { } FEED.uL = FEED.uC = null; };
                 try {
-                    FEED.uL = onSnapshot(query(collection(db, feedCol('run_likes')), orderBy('timestamp', 'desc'), limit(1500)), snap => { FEED.likes = snap.docs.map(x => ({ id: x.id, ...x.data() })); FEED.err = ''; feedNotice(); feedPatch(); }, fail);
-                    FEED.uC = onSnapshot(query(collection(db, feedCol('run_comments')), orderBy('timestamp', 'desc'), limit(1500)), snap => { FEED.comments = snap.docs.map(x => ({ id: x.id, ...x.data() })); feedPatch(); }, fail);
+                    FEED.uL = onValue(rtdbQuery(feedRtRef('run_likes'), orderByChild('timestamp'), limitToLast(1500)), sn => { FEED.rtL = feedSnapArr(sn); FEED.rtReadyL = true; FEED.err = ''; feedNotice(); feedMerge(); feedPatch(); feedLegacyCopy(); }, fail);
+                    FEED.uC = onValue(rtdbQuery(feedRtRef('run_comments'), orderByChild('timestamp'), limitToLast(1500)), sn => { FEED.rtC = feedSnapArr(sn); FEED.rtReadyC = true; feedMerge(); feedPatch(); feedLegacyCopy(); }, fail);
                 } catch (e) { fail(e); }
+                feedLegacyLoad();
             }
             // ===================== RUN FEED ENGINE v2 (rebuilt) =====================
             // Each feed does three things: (1) get the runs from the cloud, (2) draw them, (3) keep them fresh.
@@ -25099,19 +25204,23 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
             // ---- like / comment (saved in Firestore) ----
             window.mpfLike = async function (id, fromDouble, type) {
                 const me = feedMe(); if (!me || !id) return;
-                const key = id + '_' + me, cur = FEED.likes.find(x => x.id === key), t = REACT[type] ? type : 'heart';
+                const key = rtKey(id + '_' + me), cur = FEED.likes.find(x => x.id === key), t = REACT[type] ? type : 'heart';
                 if (fromDouble && cur) return;                                   // double-tap only adds
-                const remove = !!cur && (!type || cur.type === t || (!cur.type && t === 'heart'));   // a plain tap on your reaction removes it
+                const unlike = !!cur && (!type || cur.type === t || (!cur.type && t === 'heart'));   // a plain tap on your reaction removes it
                 const cardEl = feedCardEl(id), btn = cardEl && cardEl.querySelector('.mpf-like');
-                if (!remove && btn) { btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop'); }
-                FEED.likes = FEED.likes.filter(x => x.id !== key);
-                if (!remove) FEED.likes.unshift({ id: key, logId: id, mobile: me, name: feedMyName(), type: t, timestamp: Date.now() });
-                feedPatch();
+                if (!unlike && btn) { btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop'); }
+                const obj = { logId: id, mobile: me, name: feedMyName(), type: t, timestamp: Date.now() };
+                const oldFs = (FEED.fsL || []).find(x => x.id === key);
+                FEED.fsL = (FEED.fsL || []).filter(x => x.id !== key);           // an old Firestore like is replaced / removed too
+                FEED.rtL = (FEED.rtL || []).filter(x => x.id !== key);
+                if (!unlike) FEED.rtL.unshift({ id: key, ...obj });
+                feedMerge(); feedPatch();
                 if (!isFirebaseConfigured) return;
+                if (oldFs) deleteDoc(doc(db, feedCol('run_likes'), oldFs._fs)).catch(e => console.warn('old like cleanup', e));
                 try {
-                    if (remove) await deleteDoc(doc(db, feedCol('run_likes'), key));
+                    if (unlike) await feedWait(remove(feedRtRef('run_likes', key)));
                     else {
-                        await setDoc(doc(db, feedCol('run_likes'), key), { logId: id, mobile: me, name: feedMyName(), type: t, timestamp: Date.now() });
+                        await feedWait(set(feedRtRef('run_likes', key), obj));      // slow network: the Realtime Database sends it as soon as it can
                         feedPush('like', feedRunById(id), { type: t });
                     }
                 } catch (e) {
@@ -25141,9 +25250,15 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
                 if (rp) Object.assign(obj, rp);
                 inp.value = ''; if (btn) btn.disabled = true;
                 try {
-                    if (isFirebaseConfigured) { await addDoc(collection(db, feedCol('run_comments')), obj); feedPush('comment', feedRunById(id), { text, replyToMobile: rp && rp.replyToMobile }); }
-                    else { FEED.comments.push({ id: 'l' + Math.random().toString(36).slice(2), ...obj }); feedPatch(); }
+                    if (isFirebaseConfigured) {
+                        const r = push(feedRtRef('run_comments'));
+                        FEED.rtC = (FEED.rtC || []).filter(x => x.id !== r.key).concat([{ id: r.key, ...obj }]); feedMerge(); feedPatch();   // shows at once
+                        await feedWait(set(r, obj));                                   // slow network: sent as soon as it can, the box is free again
+                        feedPush('comment', feedRunById(id), { text, replyToMobile: rp && rp.replyToMobile });
+                    }
+                    else { FEED.rtC = (FEED.rtC || []).concat([{ id: 'l' + Math.random().toString(36).slice(2), ...obj }]); feedMerge(); feedPatch(); }
                 } catch (e) {
+                    FEED.rtC = (FEED.rtC || []).filter(x => !(x.mobile === obj.mobile && x.timestamp === obj.timestamp && x.text === obj.text)); feedMerge(); feedPatch();
                     console.error('feed comment', e); inp.value = text; if (rp) return void (btn && (btn.disabled = false));
                     if (window.showCustomAlert) window.showCustomAlert('Could not comment', 'Your comment was not saved. Check your connection and try again.', 'error');
                 }
@@ -25156,8 +25271,12 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
                 const ok = window.showCustomConfirm ? await window.showCustomConfirm('Delete comment?', 'This comment will be removed for everyone.', 'Delete', 'Cancel', 'danger') : true;
                 if (!ok) return;
                 try {
-                    if (isFirebaseConfigured) await deleteDoc(doc(db, feedCol('run_comments'), cid));
-                    else { FEED.comments = FEED.comments.filter(x => x.id !== cid); feedPatch(); }
+                    const wasRt = (FEED.rtC || []).some(x => x.id === cid), fsOld = (FEED.fsC || []).find(x => x.id === cid);
+                    FEED.rtC = (FEED.rtC || []).filter(x => x.id !== cid); FEED.fsC = (FEED.fsC || []).filter(x => x.id !== cid); feedMerge(); feedPatch();
+                    if (isFirebaseConfigured) {
+                        if (fsOld) deleteDoc(doc(db, feedCol('run_comments'), fsOld._fs)).catch(e => console.warn('old comment delete', e));
+                        if (wasRt || !fsOld) await feedWait(remove(feedRtRef('run_comments', cid)));
+                    }
                 } catch (e) { console.error('feed delete', e); if (window.showCustomAlert) window.showCustomAlert('Could not delete', 'Please try again.', 'error'); }
             };
 
