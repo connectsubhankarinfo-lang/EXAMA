@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-11-30: EXAMA KEYBOARD. In the APP the page now draws its own Google-style keyboard (style exk-css + script ex-kbd, the last block before </body>). Fields get inputmode="none" so the phone keyboard never opens; the page shrinks by --kb in the same frame as the keyboard moves (no gap, no lag, no app resize). Only when the user agent has EXAMA_APP (test in a browser with ?kbd=1). Off: window.EXAMA_KBD = false or localStorage exama_kbd = "0". A field/parent with data-native-kb keeps the phone keyboard; the keyboard icon on the keyboard hands one field to the phone keyboard. Keep window.exKbd, #exk, --kb and kb-open. It wraps window.__kb (kb-sync) so the app's keyboard sync still works for the phone-keyboard fallback. No app update needed.
 Change 2026-11-29: CHALLENGE ME. New screen #challenge-view (hash #challenge, opened by the flame button in the Goal Planner header; code block "CHALLENGE ME" next to the Exam Calendar code). Data: student doc field personalChallenges. Evening check-in popup (#ch-pop) opens from toggleSessionState when the Evening session ends (window.__chOnEveningEnd) and for a missed yesterday. Store: new item 'chall' (Challenge Immunity, 300 coins, full day) + bridge window.__chImm in the wallet code. Keep __chOnEveningEnd, __chImm, personalChallenges.
 Version: 2026-11-16 (as supplied by the owner; notes added, nothing else changed).
 Change 2026-11-16: "Notification settings" is now a website page INSIDE the Settings panel (ids qs-np, qs-np-body, np-sheet; code block "NOTIFICATION SETTINGS" next to openQs). Back returns to Settings. The row no longer opens the native screen (window.openNativeNotificationSettings is still defined by the app but not called from here).
@@ -49583,6 +49584,810 @@ html.bn-on.kb-open{--bn-h:0px}
   /* the older script keeps its own bn-kb flag from visualViewport (which no longer changes in the app): set it again after it ran */
   D.addEventListener('focusin', function () { setTimeout(navFlag, 340); });
   D.addEventListener('focusout', function () { setTimeout(navFlag, 190); });
+})();
+</script>
+<!-- ===== ex-kbd (2026-11-30): EXAMA KEYBOARD, a Google-style (Gboard look) keyboard drawn INSIDE the page =====
+     Why: the phone's own keyboard makes the WebView resize and the page jumps / lags / shows a gap. This keyboard is part of the
+     page, so the page and the keyboard move with ONE number (--kb) in the same frame: no gap, no lag.
+     It is ON only inside the EXAMA app (user agent has EXAMA_APP). A normal browser keeps its own keyboard.
+     Test in any phone browser: open the site with ?kbd=1 at the end of the address.
+     Switch off: window.EXAMA_KBD = false before this block, or localStorage exama_kbd = '0'.
+     Keep a field on the phone keyboard: add the attribute data-native-kb to the field (or to a parent).
+     The key with the keyboard icon (top right of the keyboard) hands ONE field to the phone keyboard (for Hindi / Bengali typing).
+     It reuses the same page variables as kb-sync above: --kb, html.kb-open (hides the bottom bar). -->
+<style id="exk-css">
+html.exk-on #app{height:calc(100dvh - var(--kb,0px))!important;min-height:0!important}
+html.exk-on.kb-open #bn{display:none!important}
+html.bn-on.exk-on.kb-open{--bn-h:0px}
+#exk{position:fixed;left:0;right:0;bottom:0;margin:0 auto;width:100%;max-width:760px;z-index:2147483000;box-sizing:border-box;
+  background:#e8eaee;color:#1f1f1f;font-family:Roboto,"Google Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  -webkit-user-select:none;user-select:none;touch-action:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;
+  visibility:hidden;pointer-events:none;transform:translate3d(0,100%,0);will-change:transform;
+  box-shadow:0 -1px 0 rgba(0,0,0,.08),0 -8px 20px rgba(0,0,0,.06);
+  --kh:clamp(40px,6.2vh,54px);--kg:7px;padding-bottom:env(safe-area-inset-bottom,0px)}
+#exk.on{visibility:visible;pointer-events:auto}
+@media(min-width:761px){#exk{border-radius:14px 14px 0 0}}
+@media(max-height:480px){#exk{--kh:34px;--kg:5px}}
+#exk *{box-sizing:border-box}
+#exk .st{height:44px;display:flex;align-items:center;padding:0 4px;gap:2px}
+#exk .sb{flex:none;width:44px;height:40px;display:flex;align-items:center;justify-content:center;border-radius:20px;color:#5f6368}
+#exk .sb.on{background:rgba(0,0,0,.08)}
+#exk .sg{flex:1;display:flex;align-items:stretch;min-width:0;height:34px}
+#exk .s{flex:1 1 0;min-width:0;display:flex;align-items:center;justify-content:center;gap:6px;font-size:17px;color:#1f1f1f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 8px;border-left:1px solid rgba(0,0,0,.1)}
+#exk .s:first-child{border-left:0}
+#exk .s.p{font-weight:500}
+#exk .s.t{color:#5f6368;font-size:14px;font-weight:500;flex:0 1 auto;margin:0 2px;border:0;background:rgba(0,0,0,.06);border-radius:17px;padding:0 14px}
+#exk .s.t.on{background:rgba(0,0,0,.14)}
+#exk .s.t svg{flex:none}
+#exk .kb{height:calc(var(--kh)*4 + var(--kg)*3 + 14px);padding:4px 3px 10px;position:relative}
+#exk .r{display:flex;height:var(--kh);margin-bottom:var(--kg)}
+#exk .r:last-child{margin-bottom:0}
+#exk .k{flex:1 1 0;min-width:0;padding:0 3px;display:flex;position:relative}
+#exk .k.sp0{pointer-events:none}
+#exk .k b{display:flex;align-items:center;justify-content:center;position:relative;width:100%;height:100%;background:#fff;border-radius:8px;box-shadow:0 1px 0 rgba(0,0,0,.26);
+  font-weight:400;font-size:22px;line-height:1;color:#1f1f1f;overflow:hidden;white-space:nowrap}
+#exk .k.f b{background:#cdd3db;font-size:15px;font-weight:500}
+#exk .k.a b{background:#1a73e8;color:#fff}
+#exk .k.on b{background:#d7dde4}
+#exk .k.f.on b{background:#bcc4ce}
+#exk .k.a.on b{background:#1765cc}
+#exk .k.d b{opacity:.45}
+#exk .k.sp0 b{background:transparent;box-shadow:none}
+#exk .k .h{position:absolute;top:4px;right:7px;font-size:10px;line-height:1;color:#80868b;font-weight:400}
+#exk .k .sl{font-size:13px;color:#5f6368;font-weight:400;letter-spacing:.2px}
+#exk .k svg{display:block}
+#exk .np{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,var(--kh));row-gap:var(--kg)}
+#exk .np .k b{font-size:26px}
+#exk .np .k.f b{font-size:26px}
+#exk .em{height:calc(var(--kh)*3 + var(--kg)*2);overflow-y:auto;overflow-x:hidden;touch-action:pan-y;margin:0 0 var(--kg);display:grid;grid-template-columns:repeat(8,1fr);align-content:start;
+  -webkit-overflow-scrolling:touch;overscroll-behavior:contain;scrollbar-width:none}
+#exk .em::-webkit-scrollbar{display:none}
+#exk .ec{display:flex;align-items:center;justify-content:center;height:calc(var(--kh)*.92);font-size:26px;line-height:1;border-radius:8px;font-family:"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif}
+#exk .ec.on{background:rgba(0,0,0,.1)}
+#exk .em-none{grid-column:1/-1;text-align:center;color:#80868b;font-size:14px;padding-top:24px}
+#exk .tabs{flex:1;display:flex;align-items:center;justify-content:space-around}
+#exk .tb{flex:1;display:flex;align-items:center;justify-content:center;height:100%;font-size:20px;border-radius:8px;opacity:.55;font-family:"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif}
+#exk .tb.cur{opacity:1;background:rgba(0,0,0,.09)}
+#exk .pv{position:absolute;z-index:3;display:none;align-items:center;justify-content:center;background:#fff;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.28);font-size:32px;color:#1f1f1f;pointer-events:none}
+#exk .pv.on{display:flex}
+#exk .pp{position:absolute;z-index:4;display:none;background:#fff;border-radius:12px;box-shadow:0 3px 14px rgba(0,0,0,.3);padding:5px;pointer-events:none}
+#exk .pp.on{display:flex}
+#exk .pp i{font-style:normal;display:flex;align-items:center;justify-content:center;width:36px;height:46px;font-size:23px;color:#1f1f1f;border-radius:8px}
+#exk .pp i.cur{background:#1a73e8;color:#fff}
+@media(prefers-reduced-motion:reduce){#exk{will-change:auto}}
+</style>
+<script id="ex-kbd">
+(function () {
+  'use strict';
+  var W = window, D = document, R = D.documentElement;
+  if (W.EXAMA_KBD === false || W.__exk) return;
+  var inApp = /EXAMA_APP/.test(navigator.userAgent || '');
+  var force = false, off = false;
+  try { force = /[?&]kbd=1(&|$)/.test(location.search) || localStorage.getItem('exama_kbd') === '1'; off = localStorage.getItem('exama_kbd') === '0'; } catch (e) { }
+  if (off || (!inApp && !force)) return;
+  W.__exk = true;
+
+  /* ------------------------------------------------------------------ data */
+  var TYPES = { text: 1, search: 1, email: 1, url: 1, tel: 1, number: 1, password: 1 };
+  var ALT = { a: 'àáâäãåāæ', c: 'çćč', e: 'èéêëēę', i: 'ìíîïī', n: 'ñń', o: 'òóôöõø', s: 'ß$', u: 'ùúûüū', y: 'ÿý', z: 'žź' };
+  var DOT_ALT = '?!,:;\'"-@';
+  var DICT = ('the be to of and a in that have i it for not on with he as you do at this but his by from they we say her she or an will my one all would there their what so up out if about who get which go me when make can like time no just him know take people into year your good some could them see other than then now look only come its over think also back after use two how our work first well way even new want because any these give day most us is are was were been has had did does am very much many more should still need ask try tell help show play run move live believe bring happen write provide sit stand lose pay meet include continue set learn change lead understand watch follow stop create speak read allow add spend grow open walk win offer remember love consider appear buy wait serve die send expect build stay fall cut reach kill remain suggest raise pass sell require report decide pull hello hi hey thanks thank please sorry okay yes yeah ok sure great nice good morning evening night today tomorrow yesterday tonight week month home school class college student teacher sir madam friend friends group chat message messages send sent reply call video audio voice photo image picture document file link share doubt question questions answer answers exam exams test tests paper papers result results marks score rank chapter chapters topic topics subject subjects syllabus lecture lectures notes study studies studying practice revision revise homework assignment doubts solve solution solutions formula formulas concept concepts maths math mathematics physics chemistry biology science english hindi history geography economics reasoning aptitude general knowledge current affairs computer online offline live session sessions class timing time schedule date daily weekly monthly target targets goal goals plan planner progress complete completed pending done missed attend attended present absent leave join joined left about above across again against already always among another around away before behind below between both during each either enough every few first found from further hard here hope however important into keep large last later least less long might must never next often once own part per quite rather really right same several since small something sometimes soon such sure than that their then there therefore though through together too toward under until upon used usually various want well whether while whole whose within without work world year yet').split(' ');
+  var CATS = [
+    ['😀', 'Smileys', '😀😃😄😁😆😅😂🤣😊😇🙂🙃😉😌😍🥰😘😗😙😚😋😛😝😜🤪🤨🧐🤓😎🥳😏😒😞😔😟😕🙁😣😖😫😩🥺😢😭😤😠😡🤬🤯😳🥵🥶😱😨😰😥😓🤗🤔🤭🤫🙄😬😯😮😲🥱😴🤤😪😵🤐🥴🤢🤮🤧😷🤒🤕'],
+    ['👍', 'Hands', '👍👎👌✌️🤞🤟🤘🤙👈👉👆👇☝️✋🤚🖐️🖖👋🤝🙏✍️💪👏🙌👐🤲🤜🤛✊👊🧠👀👂👃👄🎓👨‍🎓👩‍🎓👨‍🏫👩‍🏫🧑‍💻🤷🤦💁🙋🙆🙅🧍🏃🚶'],
+    ['❤️', 'Hearts', '❤️🧡💛💚💙💜🖤🤍🤎💔❣️💕💞💓💗💖💘💝💯💢💥💫💦💨🔥⭐🌟✨⚡☀️🌈☁️❄️✅❌⭕❗❓‼️⁉️💤🎉🎊🏆🥇🥈🥉🎯🎖️🏅'],
+    ['🐶', 'Animals', '🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🙈🙉🙊🐔🐧🐦🐤🦆🦅🦉🦇🐺🐗🐴🦄🐝🐛🦋🐌🐞🐜🐢🐍🐙🦑🐠🐟🐬🐳🐋🦈🐘🦒🦓🐎🌸🌹🌻🌼🌷🌱🌴🌳'],
+    ['🍔', 'Food', '🍎🍐🍊🍋🍌🍉🍇🍓🍒🍑🥭🍍🥥🥝🍅🥕🌽🥔🍞🧀🍳🥞🍔🍟🍕🌭🥪🌮🌯🥗🍝🍜🍲🍛🍣🍱🥟🍦🍩🍪🎂🍰🍫🍬🍭☕🍵🥤🍺'],
+    ['📚', 'Study', '📚📖📝✏️🖊️📌📎📏📐🧮💻🖥️📱☎️🔔⏰⏳📅🗓️📊📈📉💡🔬🔭🧪🧬🎒🏫📢🎧🎵🎶🎮📷🔒🔑💰💸💳🛒🎁🚀✈️🚗🏍️🚲🏠⚽🏏🏸♟️']
+  ];
+  var K = { // svg icons
+    bs: '<svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M22 3H7c-.69 0-1.23.35-1.59.88L0 12l5.41 8.11c.36.53.9.89 1.59.89h15c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-3 12.59L17.59 17 14 13.41 10.41 17 9 15.59 12.59 12 9 8.41 10.41 7 14 10.59 17.59 7 19 8.41 15.41 12 19 15.59z"/></svg>',
+    sh0: '<svg width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 4l-8 8h5v7h6v-7h5z"/></svg>',
+    sh1: '<svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M12 4l-8 8h5v7h6v-7h5z"/></svg>',
+    sh2: '<svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3l-8 8h5v6h6v-6h5z"/><rect x="9" y="19" width="6" height="2.2" rx="1" fill="currentColor"/></svg>',
+    enter: '<svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M19 7v4H5.83l3.58-3.59L8 6l-6 6 6 6 1.41-1.41L5.83 13H21V7z"/></svg>',
+    send: '<svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>',
+    search: '<svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>',
+    done: '<svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>',
+    go: '<svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg>',
+    next: '<svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M11.59 7.41L15.17 11H1v2h14.17l-3.58 3.59L13 18l6-6-6-6-1.41 1.41zM20 6v12h2V6h-2z"/></svg>',
+    emoji: '<svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm3.5-9c.83 0 1.5-.67 1.5-1.5S16.33 8 15.5 8 14 8.67 14 9.5s.67 1.5 1.5 1.5zm-7 0c.83 0 1.5-.67 1.5-1.5S9.33 8 8.5 8 7 8.67 7 9.5 7.67 11 8.5 11zm3.5 6.5c2.33 0 4.31-1.46 5.11-3.5H6.89c.8 2.04 2.78 3.5 5.11 3.5z"/></svg>',
+    down: '<svg width="26" height="26" viewBox="0 0 24 24"><path fill="currentColor" d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z"/></svg>',
+    kbd: '<svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z"/></svg>',
+    sel: '<svg width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M3 5h2V3c-1.1 0-2 .9-2 2zm0 8h2v-2H3v2zm4 8h2v-2H7v2zM3 9h2V7H3v2zm10-6h-2v2h2V3zm6 0v2h2c0-1.1-.9-2-2-2zM5 21v-2H3c0 1.1.9 2 2 2zm-2-4h2v-2H3v2zM9 3H7v2h2V3zm2 18h2v-2h-2v2zm8-8h2v-2h-2v2zm0 8c1.1 0 2-.9 2-2h-2v2zm0-12h2V7h-2v2zm0 8h2v-2h-2v2zm-4 4h2v-2h-2v2zm0-16h2V3h-2v2zM7 17h10V7H7v10zm2-8h6v6H9V9z"/></svg>',
+    emj: '<svg width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm3.5-9c.83 0 1.5-.67 1.5-1.5S16.33 8 15.5 8 14 8.67 14 9.5s.67 1.5 1.5 1.5zm-7 0c.83 0 1.5-.67 1.5-1.5S9.33 8 8.5 8 7 8.67 7 9.5 7.67 11 8.5 11zm3.5 6.5c2.33 0 4.31-1.46 5.11-3.5H6.89c.8 2.04 2.78 3.5 5.11 3.5z"/></svg>'
+  };
+
+  /* ----------------------------------------------------------------- state */
+  var el = null, vis = false, built = false;
+  var root, stEl, kbEl, pvEl, ppEl;
+  var layer = 'abc', shift = 0, kind = 'text', cat = 0, lastShiftTap = 0;
+  var H = 0, kbNow = 0, anim = 0, hideT = 0, lastHap = 0, doneT = 0;
+  var P = {};
+  var recent = [], learned = [], dictSet = {};
+  try { recent = JSON.parse(localStorage.getItem('exk_recent') || '[]') || []; learned = JSON.parse(localStorage.getItem('exk_lw') || '[]') || []; } catch (e) { }
+  for (var di = 0; di < DICT.length; di++) dictSet[DICT[di]] = 1;
+  var reduce = false; try { reduce = W.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { }
+
+  /* ------------------------------------------------------- field detection */
+  function eligible(e) {
+    try {
+      if (!e || e.nodeType !== 1) return false;
+      var t = e.tagName;
+      if (e.closest && e.closest('[data-native-kb]')) return false;
+      if (t === 'TEXTAREA') return !e.readOnly && !e.disabled;
+      if (t === 'INPUT') {
+        var ty = (e.__kbT || e.getAttribute('type') || 'text').toLowerCase();
+        return !!TYPES[ty] && !e.readOnly && !e.disabled;
+      }
+      var ce = e.getAttribute && e.getAttribute('contenteditable');
+      return (ce === '' || ce === 'true' || ce === 'plaintext-only') && !!e.isContentEditable;
+    } catch (x) { return false; }
+  }
+  function arm(e) {
+    if (e.__kbA || e.__kbSkip) return;
+    e.__kbA = 1; e.__kbIM = e.getAttribute('inputmode');
+    try { e.setAttribute('inputmode', 'none'); } catch (x) { }
+  }
+  function disarm(e) {
+    if (!e.__kbA) return; e.__kbA = 0;
+    try { if (e.__kbIM == null) e.removeAttribute('inputmode'); else e.setAttribute('inputmode', e.__kbIM); } catch (x) { }
+  }
+  function armAll(scope) {
+    var l = scope.querySelectorAll ? scope.querySelectorAll('input,textarea,[contenteditable]') : [];
+    for (var i = 0; i < l.length; i++) if (eligible(l[i])) arm(l[i]);
+  }
+  function kindOf(e) {
+    if (!e || e.tagName === 'TEXTAREA' || (e.tagName !== 'INPUT')) return 'text';
+    var ty = (e.__kbT || e.getAttribute('type') || 'text').toLowerCase();
+    var im = String(e.__kbA ? (e.__kbIM || '') : (e.getAttribute('inputmode') || '')).toLowerCase();
+    var pat = e.getAttribute('pattern') || '';
+    if (ty === 'number' || im === 'decimal') return 'decimal';
+    if (im === 'numeric' || pat === '[0-9]*' || pat === '\\d*') return 'numeric';
+    if (ty === 'tel' || im === 'tel') return 'tel';
+    if (ty === 'email' || im === 'email') return 'email';
+    if (ty === 'url' || im === 'url') return 'url';
+    if (ty === 'password') return 'password';
+    if (ty === 'search' || im === 'search') return 'search';
+    return 'text';
+  }
+  function isNum() { return kind === 'decimal' || kind === 'numeric' || kind === 'tel'; }
+
+  /* --------------------------------------------------------- editing core */
+  function isCE() { return el && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA'; }
+  function sel() {
+    var s = null, e = null;
+    try { s = el.selectionStart; e = el.selectionEnd; } catch (x) { }
+    if (s == null || e == null) { var l = (el.value || '').length; return { s: l, e: l, ok: false }; }
+    return { s: s, e: e, ok: true };
+  }
+  function fire(type, data) {
+    try { el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: type, data: data == null ? null : data })); }
+    catch (x) { try { var ev = D.createEvent('Event'); ev.initEvent('input', true, false); el.dispatchEvent(ev); } catch (y) { } }
+  }
+  function scrollCaret() {
+    try { if (el.tagName === 'TEXTAREA') { var s = sel(); if (s.e >= el.value.length - 1) el.scrollTop = el.scrollHeight; } } catch (x) { }
+  }
+  function setRange(s, e, text) {
+    var sl = sel();
+    if (sl.ok) { el.setRangeText(text, s, e, 'end'); }
+    else { var v = el.value; el.value = v.slice(0, s) + text + v.slice(e); }
+  }
+  function insert(text) {
+    if (!el || !text) return;
+    if (isCE()) { try { D.execCommand('insertText', false, text); } catch (x) { } return; }
+    var v = el.value, sl = sel(), ml = el.maxLength;
+    if (typeof ml === 'number' && ml >= 0) {
+      var room = ml - (v.length - (sl.e - sl.s));
+      if (room <= 0) return;
+      if (text.length > room) text = text.slice(0, room);
+    }
+    setRange(sl.s, sl.e, text);
+    scrollCaret();
+    fire('insertText', text);
+  }
+  function lastGrapheme(str) {
+    if (!str) return 0;
+    try {
+      if (W.Intl && Intl.Segmenter) {
+        var seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' }), last = '';
+        var it = seg.segment(str.slice(-40));
+        for (var x of it) last = x.segment;
+        if (last) return last.length;
+      }
+    } catch (e) { }
+    var n = str.length, c = str.charCodeAt(n - 1);
+    if (c >= 0xDC00 && c <= 0xDFFF && n > 1) return 2;
+    return 1;
+  }
+  function backspace() {
+    if (!el) return;
+    if (isCE()) { try { D.execCommand('delete'); } catch (x) { } return; }
+    var sl = sel(), v = el.value;
+    if (sl.s !== sl.e) { setRange(sl.s, sl.e, ''); }
+    else if (sl.s > 0) { var n = lastGrapheme(v.slice(0, sl.s)); setRange(sl.s - n, sl.s, ''); }
+    else return;
+    fire('deleteContentBackward');
+  }
+  function textBefore() {
+    if (!el) return '';
+    if (isCE()) return el.textContent || '';
+    return (el.value || '').slice(0, sel().s);
+  }
+  function kev(type, extra) {
+    var o = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
+    try { return new KeyboardEvent(type, o); } catch (e) { return null; }
+  }
+  function hasSubmit(f) { return !!(f && f.querySelector('button[type=submit],input[type=submit],button:not([type])')); }
+  function fieldsNear() {
+    var scope = (el && el.form) || D;
+    var l = scope.querySelectorAll('input,textarea'), out = [];
+    for (var i = 0; i < l.length; i++) if (eligible(l[i]) && l[i].offsetParent !== null) out.push(l[i]);
+    return out;
+  }
+  function nextField() { var f = fieldsNear(), i = f.indexOf(el); return i >= 0 && i < f.length - 1 ? f[i + 1] : null; }
+  function enterHint() {
+    var h = (el.getAttribute('enterkeyhint') || '').toLowerCase();
+    if (/^(enter|done|go|next|previous|search|send)$/.test(h)) return h;
+    if (isCE() || el.tagName === 'TEXTAREA') return 'enter';
+    if (kind === 'search') return 'search';
+    if (el.form) { if (nextField()) return 'next'; return hasSubmit(el.form) ? 'go' : 'done'; }
+    return 'done';
+  }
+  function pressEnter() {
+    if (!el) return;
+    var cur = el, hint = enterHint();
+    var kd = kev('keydown'), prevented = false;
+    if (kd) prevented = !cur.dispatchEvent(kd);
+    if (!prevented) { var kp = kev('keypress'); if (kp) prevented = !cur.dispatchEvent(kp); }
+    if (!prevented) {
+      if (isCE() || cur.tagName === 'TEXTAREA') { if (hint === 'enter') { if (isCE()) { try { D.execCommand('insertLineBreak'); } catch (x) { } } else insert('\n'); } }
+      else if (hint === 'next') { var n = nextField(); if (n) { n.focus(); return; } cur.blur(); return; }
+      else {
+        var f = cur.form;
+        if (f && (hasSubmit(f) || fieldsNear().length === 1)) { try { f.requestSubmit ? f.requestSubmit() : f.submit(); } catch (x) { } }
+        else if (hint === 'done' && D.activeElement === cur) { var ku0 = kev('keyup'); if (ku0) cur.dispatchEvent(ku0); cur.blur(); return; }
+      }
+    }
+    var ku = kev('keyup'); if (ku && cur) cur.dispatchEvent(ku);
+    afterEdit();
+  }
+
+  /* ------------------------------------------------------ shift / suggestions */
+  function capMode() {
+    if (kind !== 'text') return 'none';
+    var a = String(el.getAttribute('autocapitalize') || '').toLowerCase();
+    if (a === 'none' || a === 'off') return 'none';
+    if (a === 'words') return 'words';
+    if (a === 'characters') return 'chars';
+    return 'sentences';
+  }
+  function autoCap() {
+    if (layer !== 'abc' || shift === 2 || !el) return;
+    var m = capMode(), b = textBefore(), want = false;
+    if (m === 'chars') want = true;
+    else if (m === 'words') want = b === '' || /\s$/.test(b);
+    else if (m === 'sentences') want = /^\s*$/.test(b) || /[.!?]["')\]]?\s+$/.test(b) || /\n\s*$/.test(b);
+    shift = want ? 1 : 0;
+  }
+  function sugOK() {
+    if (!el || kind !== 'text') return false;
+    if (String(el.getAttribute('spellcheck')) === 'false') return false;
+    if (String(el.getAttribute('autocorrect')).toLowerCase() === 'off') return false;
+    return true;
+  }
+  function curWord() { var m = textBefore().slice(-30).match(/[A-Za-z\u2019']+$/); return m ? m[0] : ''; }
+  function matches(w) {
+    var lw = w.toLowerCase(), out = [], seen = {}, i, c;
+    var pools = [learned, DICT];
+    for (var p = 0; p < pools.length && out.length < 2; p++) {
+      for (i = 0; i < pools[p].length && out.length < 2; i++) {
+        c = pools[p][i];
+        if (c.length > lw.length && c.indexOf(lw) === 0 && !seen[c]) { seen[c] = 1; out.push(c); }
+      }
+    }
+    return out;
+  }
+  function styleWord(w, cand) {
+    if (w.length > 1 && w === w.toUpperCase()) return cand.toUpperCase();
+    if (w.charAt(0) !== w.charAt(0).toLowerCase()) return cand.charAt(0).toUpperCase() + cand.slice(1);
+    return cand;
+  }
+  function suggest() {
+    var list = null;
+    if (sugOK() && layer === 'abc') {
+      var w = curWord();
+      if (w) {
+        var m = matches(w);
+        list = [];
+        if (m.length) { list.push({ w: w, lit: 1 }); for (var i = 0; i < m.length; i++) list.push({ w: styleWord(w, m[i]), best: i === 0 }); }
+        else list.push({ w: w, lit: 1, best: 1 });
+      }
+    }
+    drawStrip(list);
+  }
+  function applySuggestion(w) {
+    if (!el || isCE()) return;
+    var cw = curWord(), sl = sel();
+    if (!cw) return;
+    setRange(sl.s - cw.length, sl.e, w + ' ');
+    scrollCaret(); fire('insertText', w + ' ');
+    afterEdit();
+  }
+  function learn(w) {
+    try {
+      w = w.toLowerCase();
+      if (w.length < 4 || dictSet[w] || /[^a-z]/.test(w)) return;
+      var i = learned.indexOf(w); if (i >= 0) learned.splice(i, 1);
+      learned.unshift(w); if (learned.length > 300) learned.length = 300;
+      localStorage.setItem('exk_lw', JSON.stringify(learned));
+    } catch (e) { }
+  }
+
+  /* ----------------------------------------------------------------- build */
+  function mk(tag, cls, html) { var n = D.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; return n; }
+  function build() {
+    if (built) return; built = true;
+    root = mk('div'); root.id = 'exk'; root.setAttribute('aria-hidden', 'true');
+    stEl = mk('div', 'st'); kbEl = mk('div', 'kb'); pvEl = mk('div', 'pv'); ppEl = mk('div', 'pp');
+    root.appendChild(stEl); root.appendChild(kbEl); root.appendChild(pvEl); root.appendChild(ppEl);
+    D.body.appendChild(root);
+    // keep the field focused: never let a tap on the keyboard move focus
+    var stop = function (e) { if (e.cancelable) e.preventDefault(); };
+    root.addEventListener('mousedown', stop);
+    root.addEventListener('contextmenu', stop);
+    root.addEventListener('selectstart', stop);
+    root.addEventListener('dragstart', stop);
+    // keep the page's swipe / gesture scripts out of the keyboard
+    ['touchstart', 'touchmove', 'touchend', 'click'].forEach(function (n) { root.addEventListener(n, function (e) { e.stopPropagation(); }, { passive: true }); });
+    root.addEventListener('pointerdown', onDown);
+    root.addEventListener('pointermove', onMove);
+    root.addEventListener('pointerup', onUp);
+    root.addEventListener('pointercancel', onCancel);
+  }
+
+  function def(o) { o.w = o.w || 1; return o; }
+  function chk(c, alt, hint) { return def({ t: 'ch', c: c, up: c, alt: alt, hint: hint }); }
+  function space(w) { return def({ t: 'space', w: w }); }
+  function bottomRow() {
+    var r = [def({ t: 'layer', to: layer === 'abc' ? 'sym1' : 'abc', lbl: layer === 'abc' ? '?123' : 'ABC', w: 1.5, f: 1 })];
+    if (kind === 'email') r.push(chk('@'), space(3.5), chk('.'), def({ t: 'str', s: '.com', lbl: '.com', w: 1.5, f: 1 }));
+    else if (kind === 'url') r.push(chk('/'), space(3.5), chk('.'), def({ t: 'str', s: '.com', lbl: '.com', w: 1.5, f: 1 }));
+    else if (kind === 'password') r.push(chk(','), space(5), chk('.'));
+    else r.push(chk(','), def({ t: 'emoji', f: 1 }), space(4), chk('.', DOT_ALT));
+    r.push(def({ t: 'enter', w: 1.5, f: 1 }));
+    return r;
+  }
+  function letters(str, withHint) {
+    var o = [];
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charAt(i), hint = withHint ? String((i + 1) % 10) : null;
+      var alt = (hint ? hint : '') + (ALT[c] || '');
+      o.push(def({ t: 'ch', c: c, up: c.toUpperCase(), alt: alt, hint: hint, letter: 1 }));
+    }
+    return o;
+  }
+  function symRow(s) { var o = []; for (var i = 0; i < s.length; i++) o.push(chk(s.charAt(i), SYMALT[s.charAt(i)])); return o; }
+  var SYMALT = { '-': '–—_', '"': '“”„«»', '\'': '‘’‚', '.': '…', '?': '¿', '!': '¡', '$': '₹€£¥¢', '=': '≠≈', '+': '±', '%': '‰', '/': '\\' };
+  function layoutRows() {
+    if (layer === 'sym1') return [
+      symRow('1234567890'),
+      symRow('@#₹_&-+()/'),
+      [def({ t: 'layer', to: 'sym2', lbl: '=\\<', w: 1.5, f: 1 })].concat(symRow('*"\':;!?'), [def({ t: 'bs', w: 1.5, f: 1 })]),
+      bottomRow()
+    ];
+    if (layer === 'sym2') return [
+      symRow('~`|•√π÷×¶∆'),
+      symRow('£¢€¥^°={}\\'),
+      [def({ t: 'layer', to: 'sym1', lbl: '?123', w: 1.5, f: 1 })].concat(symRow('%©®™✓[]'), [def({ t: 'bs', w: 1.5, f: 1 })]),
+      bottomRow()
+    ];
+    var r2 = letters('asdfghjkl'); r2.unshift(def({ t: 'gap', w: .5 })); r2.push(def({ t: 'gap', w: .5 }));
+    return [
+      letters('qwertyuiop', true),
+      r2,
+      [def({ t: 'shift', w: 1.5, f: 1 })].concat(letters('zxcvbnm'), [def({ t: 'bs', w: 1.5, f: 1 })]),
+      bottomRow()
+    ];
+  }
+  function keyNode(d) {
+    var n = mk('div', 'k' + (d.f ? ' f' : '') + (d.t === 'enter' && enterHint() !== 'enter' ? ' a' : '') + (d.t === 'gap' ? ' sp0' : ''));
+    n.__k = d; n.style.flex = d.w + ' 1 0';
+    var b = mk('b'); n.appendChild(b);
+    paintKey(n);
+    return n;
+  }
+  function paintKey(n) {
+    var d = n.__k, b = n.firstChild, h = '';
+    if (d.t === 'ch') {
+      var ch = d.letter && layer === 'abc' && shift ? d.up : d.c;
+      h = '<span class="l">' + esc(ch) + '</span>' + (d.hint ? '<span class="h">' + d.hint + '</span>' : '');
+    } else if (d.t === 'shift') h = K['sh' + shift];
+    else if (d.t === 'bs') h = K.bs;
+    else if (d.t === 'emoji') h = K.emoji;
+    else if (d.t === 'space') h = '<span class="sl">English</span>';
+    else if (d.t === 'layer' || d.t === 'str') h = esc(d.lbl);
+    else if (d.t === 'enter') h = K[enterHint() === 'enter' ? 'enter' : enterHint()] || K.enter;
+    else if (d.t === 'np') h = esc(d.lbl);
+    b.innerHTML = h;
+    if (d.t === 'shift') n.classList.toggle('a', false);
+  }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+  function render() {
+    if (!built) return;
+    kbEl.innerHTML = '';
+    if (isNum()) renderNum();
+    else if (layer === 'emoji') renderEmoji();
+    else {
+      var rows = layoutRows();
+      for (var i = 0; i < rows.length; i++) {
+        var r = mk('div', 'r');
+        for (var j = 0; j < rows[i].length; j++) r.appendChild(keyNode(rows[i][j]));
+        kbEl.appendChild(r);
+      }
+    }
+  }
+  function renderNum() {
+    var g = mk('div', 'np'), pos = function (n, c, r, span) { n.style.gridColumn = c; n.style.gridRow = r + (span ? ' / span ' + span : ''); g.appendChild(n); };
+    function dg(c) { return def({ t: 'ch', c: c, up: c }); }
+    var ex = { A: null, B: null, C: null };
+    if (kind === 'decimal') { ex.A = '-'; ex.C = '.'; }
+    else if (kind === 'tel') { ex.A = '+'; ex.B = '*'; ex.C = '#'; }
+    var d = '123456789'.split('');
+    for (var i = 0; i < 9; i++) pos(keyNode(dg(d[i])), (i % 3) + 1, Math.floor(i / 3) + 1);
+    pos(keyNode(def({ t: 'bs', f: 1 })), 4, 1);
+    pos(ex.A ? keyNode(def({ t: 'ch', c: ex.A, up: ex.A, f: 1 })) : mk('div'), 4, 2);
+    pos(keyNode(def({ t: 'enter', f: 1 })), 4, 3, 2);
+    pos(ex.B ? keyNode(def({ t: 'ch', c: ex.B, up: ex.B, f: 1 })) : mk('div'), 1, 4);
+    pos(keyNode(dg('0')), 2, 4);
+    pos(ex.C ? keyNode(def({ t: 'ch', c: ex.C, up: ex.C, f: 1 })) : mk('div'), 3, 4);
+    kbEl.appendChild(g);
+  }
+  function renderEmoji() {
+    var em = mk('div', 'em');
+    var list = cat === -1 ? recent : Array.from(CATS[cat][2].replace(/\uFE0F/g, '\uFE0F'));
+    if (cat >= 0) list = splitEmoji(CATS[cat][2]);
+    if (!list.length) em.appendChild(mk('div', 'em-none', 'Your recent emojis show here'));
+    for (var i = 0; i < list.length; i++) { var c = mk('div', 'ec', esc(list[i])); c.__k = { t: 'emj', c: list[i] }; em.appendChild(c); }
+    kbEl.appendChild(em);
+    var r = mk('div', 'r');
+    var abc = keyNode(def({ t: 'layer', to: 'abc', lbl: 'ABC', w: 1.5, f: 1 }));
+    var tabs = mk('div', 'tabs'), items = [['🕘', -1]].concat(CATS.map(function (c, i) { return [c[0], i]; }));
+    items.forEach(function (it) { var t = mk('div', 'tb' + (it[1] === cat ? ' cur' : ''), esc(it[0])); t.__k = { t: 'cat', i: it[1] }; tabs.appendChild(t); });
+    r.appendChild(abc);
+    var tw = mk('div', 'k'); tw.style.flex = '7 1 0'; tw.style.padding = '0 3px'; tw.appendChild(tabs); r.appendChild(tw);
+    r.appendChild(keyNode(def({ t: 'bs', w: 1.5, f: 1 })));
+    kbEl.appendChild(r);
+  }
+  function splitEmoji(s) {
+    var out = [];
+    try { if (W.Intl && Intl.Segmenter) { var it = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s); for (var x of it) out.push(x.segment); return out; } } catch (e) { }
+    return Array.from(s);
+  }
+  function drawStrip(list) {
+    if (!built) return;
+    stEl.innerHTML = '';
+    var hide = mk('div', 'sb', K.down); hide.__k = { t: 'hide' };
+    var nat = mk('div', 'sb', K.kbd); nat.__k = { t: 'native' }; nat.title = 'Phone keyboard';
+    var sg = mk('div', 'sg');
+    if (list && list.length) {
+      list.forEach(function (s) {
+        var n = mk('div', 's' + (s.best ? ' p' : ''), esc(s.lit && list.length > 1 ? '\u201C' + s.w + '\u201D' : s.w)); n.__k = { t: 'sug', w: s.w, lit: s.lit && list.length > 1 };
+        sg.appendChild(n);
+      });
+    } else if (!isNum() && layer !== 'emoji' && kind !== 'password') {
+      var e1 = mk('div', 's t', K.emj + '<span>Emoji</span>'); e1.__k = { t: 'emoji' };
+      var e2 = mk('div', 's t', K.sel + '<span>Select all</span>'); e2.__k = { t: 'sel' };
+      sg.appendChild(e1); sg.appendChild(e2);
+    }
+    stEl.appendChild(hide); stEl.appendChild(sg); stEl.appendChild(nat);
+  }
+
+  /* ------------------------------------------------------------ interaction */
+  function hap() {
+    if (W.EXAMA_KBD_HAPTIC === false) return;
+    var n = Date.now(); if (n - lastHap < 30) return; lastHap = n;
+    try { navigator.vibrate && navigator.vibrate(8); } catch (e) { }
+  }
+  function keyNodeAt(x, y, fallback) {
+    var n = D.elementFromPoint(x, y);
+    while (n && n !== root && !n.__k) n = n.parentNode;
+    return n && n !== root ? n : fallback || null;
+  }
+  function pressVis(n, on) { if (n && n.classList) n.classList.toggle('on', !!on); }
+  function rel(n) { var a = n.getBoundingClientRect(), b = root.getBoundingClientRect(); return { l: a.left - b.left, t: a.top - b.top, w: a.width, h: a.height, rw: b.width }; }
+  function preview(n) {
+    var d = n.__k;
+    if (!d || d.t !== 'ch' || kind === 'password' || isNum()) return hidePv();
+    var r = rel(n), w = Math.max(r.w + 14, 54), h = r.h + 14, ch = d.letter && layer === 'abc' && shift ? d.up : d.c;
+    pvEl.textContent = ch; pvEl.style.width = w + 'px'; pvEl.style.height = h + 'px';
+    pvEl.style.left = Math.max(2, Math.min(r.rw - w - 2, r.l + r.w / 2 - w / 2)) + 'px';
+    pvEl.style.top = (r.t - h - 4) + 'px'; pvEl.classList.add('on');
+  }
+  function hidePv() { pvEl.classList.remove('on'); }
+  function altList(d) {
+    var a = (d.alt || '').split(''); if (!a.length) return [];
+    if (d.letter && layer === 'abc' && shift) a = a.map(function (c) { return /[0-9]/.test(c) ? c : c.toUpperCase(); });
+    return a;
+  }
+  function openPopup(p) {
+    var d = p.k.__k, a = altList(d); if (!a.length) return;
+    p.pop = a; p.sel = 0; hidePv(); ppEl.innerHTML = '';
+    a.forEach(function (c, i) { var it = mk('i', i === 0 ? 'cur' : '', esc(c)); ppEl.appendChild(it); });
+    var r = rel(p.k), w = a.length * 36 + 10;
+    ppEl.style.left = Math.max(2, Math.min(r.rw - w - 2, r.l + r.w / 2 - w / 2)) + 'px';
+    ppEl.style.top = (r.t - 58) + 'px'; ppEl.classList.add('on'); hap();
+  }
+  function movePopup(p, x) {
+    var items = ppEl.children, best = 0, bd = 1e9;
+    for (var i = 0; i < items.length; i++) { var b = items[i].getBoundingClientRect(), d = Math.abs(x - (b.left + b.width / 2)); if (d < bd) { bd = d; best = i; } }
+    if (best !== p.sel) { items[p.sel].classList.remove('cur'); items[best].classList.add('cur'); p.sel = best; }
+  }
+  function closePopup() { ppEl.classList.remove('on'); }
+
+  function onDown(ev) {
+    if (ev.cancelable) ev.preventDefault();
+    var n = ev.target; while (n && n !== root && !n.__k) n = n.parentNode;
+    if (!n || n === root) return;
+    try { root.setPointerCapture(ev.pointerId); } catch (e) { }
+    syncExternal();
+    var d = n.__k, p = P[ev.pointerId] = { k: n, x0: ev.clientX, y0: ev.clientY, moved: 0, t0: Date.now() };
+    if (d.t === 'emj' || d.t === 'cat' || d.t === 'sug') { p.tap = 1; pressVis(n, true); return; }
+    pressVis(n, true); hap(); preview(n);
+    if (d.t === 'bs') { backspace(); afterEdit(); p.rep = setTimeout(function () { p.ri = setInterval(function () { backspace(); afterEdit(); hap(); }, 50); }, 380); }
+    else if (d.t === 'ch' && d.alt) p.lp = setTimeout(function () { openPopup(p); }, 360);
+    else if (d.t === 'space') { p.sx = ev.clientX; p.acc = 0; }
+  }
+  function onMove(ev) {
+    var p = P[ev.pointerId]; if (!p) return;
+    var dx = ev.clientX - p.x0, dy = ev.clientY - p.y0;
+    if (p.tap) { if (Math.abs(dx) > 10 || Math.abs(dy) > 10) { p.moved = 1; pressVis(p.k, false); } return; }
+    if (p.pop) { movePopup(p, ev.clientX); return; }
+    var d = p.k.__k;
+    if (d.t === 'space' && p.sx != null && !isCE()) {
+      p.acc += ev.clientX - p.sx; p.sx = ev.clientX;
+      var step = 16;
+      while (Math.abs(p.acc) >= step) {
+        var dir = p.acc > 0 ? 1 : -1; p.acc -= dir * step; p.slid = 1;
+        try { var s = sel(); var np = Math.max(0, Math.min(el.value.length, (dir > 0 ? s.e : s.s) + dir)); el.setSelectionRange(np, np); } catch (x) { }
+      }
+      return;
+    }
+    if (d.t === 'bs') return;
+    var m = keyNodeAt(ev.clientX, ev.clientY, p.k);
+    if (m !== p.k) {
+      clearTimeout(p.lp); pressVis(p.k, false); p.k = m; pressVis(m, true);
+      if (m.__k && m.__k.t === 'ch') preview(m); else hidePv();
+    }
+  }
+  function endPtr(p) { clearTimeout(p.lp); clearTimeout(p.rep); clearInterval(p.ri); pressVis(p.k, false); hidePv(); closePopup(); }
+  function onCancel(ev) { var p = P[ev.pointerId]; if (!p) return; endPtr(p); delete P[ev.pointerId]; }
+  function onUp(ev) {
+    var p = P[ev.pointerId]; if (!p) return; delete P[ev.pointerId];
+    if (ev.cancelable) ev.preventDefault();
+    var popped = p.pop, sel0 = p.sel, k = p.k;
+    endPtr(p);
+    if (p.tap) { if (!p.moved) commit(k.__k); return; }
+    if (popped) { var c = popped[sel0]; if (c) typeChar(c, true); return; }
+    if (p.slid) return;
+    var d = k.__k;
+    if (d.t === 'bs') return;
+    var m = keyNodeAt(ev.clientX, ev.clientY, k); if (m && m.__k) d = m.__k;
+    commit(d);
+  }
+  function typeChar(c, fromPopup) {
+    insert(c);
+    if (/[\s.,!?;:]/.test(c)) { var w = lastWordBefore(); if (w) learn(w); }
+    if (shift === 1) shift = 0;
+    afterEdit();
+  }
+  function lastWordBefore() { var m = textBefore().replace(/[^A-Za-z\u2019']+$/, '').match(/[A-Za-z\u2019']+$/); return m ? m[0] : ''; }
+  function sig() { try { return el ? (el.value || '').length + ':' + sel().s + ':' + (el.value || '').slice(-3) : ''; } catch (e) { return ''; } }
+  var lastSig = '';
+  function afterEdit() {
+    autoCap(); paintLetters(); suggest(); lastSig = sig();
+  }
+  // the site changed the text (for example it cleared the chat box after Send) or the user tapped inside the text
+  function syncExternal() {
+    if (!vis || !el || D.activeElement !== el) return;
+    var s = sig(); if (s === lastSig) return;
+    afterEdit();
+  }
+  function paintLetters() {
+    if (!built) return;
+    var ns = kbEl.querySelectorAll('.k');
+    for (var i = 0; i < ns.length; i++) { var t = ns[i].__k && ns[i].__k.t; if (t === 'ch' && ns[i].__k.letter || t === 'shift') paintKey(ns[i]); }
+  }
+  function commit(d) {
+    if (!d) return;
+    switch (d.t) {
+      case 'ch': typeChar(layer === 'abc' && d.letter && shift ? d.up : d.c); break;
+      case 'str': insert(d.s); afterEdit(); break;
+      case 'space':
+        { var w = lastWordBefore(); if (w) learn(w); }
+        insert(' '); afterEdit(); break;
+      case 'enter': pressEnter(); break;
+      case 'shift':
+        { var n = Date.now(); if (shift !== 2 && n - lastShiftTap < 350) shift = 2; else shift = shift ? 0 : 1; lastShiftTap = n; paintLetters(); }
+        break;
+      case 'layer': layer = d.to; render(); drawStrip(null); if (layer === 'abc') { autoCap(); paintLetters(); } suggest(); break;
+      case 'emoji': layer = layer === 'emoji' ? 'abc' : 'emoji'; if (layer === 'emoji') cat = recent.length ? -1 : 0; render(); suggest(); if (layer === 'abc') { autoCap(); paintLetters(); } break;
+      case 'emj':
+        insert(d.c);
+        try { var i = recent.indexOf(d.c); if (i >= 0) recent.splice(i, 1); recent.unshift(d.c); if (recent.length > 32) recent.length = 32; localStorage.setItem('exk_recent', JSON.stringify(recent)); } catch (e) { }
+        break;
+      case 'cat': cat = d.i; render(); break;
+      case 'sug': if (d.lit) { insert(' '); afterEdit(); } else applySuggestion(d.w); break;
+      case 'sel': try { el.select(); } catch (e) { } break;
+      case 'hide': hideKeyboard(true); break;
+      case 'native': useNative(); break;
+    }
+  }
+
+  /* ----------------------------------------------------- show / hide / anim */
+  function setKb(v) {
+    R.style.setProperty('--kb', v + 'px');
+    R.classList.toggle('kb-open', v > 130);
+  }
+  function frame(v) { kbNow = v; root.style.transform = 'translate3d(0,' + (H - v) + 'px,0)'; setKb(v); }
+  function animateTo(to, opening) {
+    cancelAnimationFrame(anim);
+    var from = kbNow, t0 = performance.now(), dur = (W.EXAMA_KBD_ANIM === false || reduce) ? 0 : (opening ? 240 : 180);
+    if (!dur || from === to) { frame(to); finish(to); return; }
+    (function step(t) {
+      var p = Math.min(1, (t - t0) / dur), e = opening ? 1 - Math.pow(1 - p, 3) : p * p * (3 - 2 * p);
+      frame(from + (to - from) * e);
+      if (opening && p > .55 && !step.rv) { step.rv = 1; reveal(); }
+      if (p < 1) anim = requestAnimationFrame(step); else finish(to);
+    })(t0);
+  }
+  function finish(to) {
+    if (to > 0) { reveal(); return; }
+    if (!vis) { root.classList.remove('on'); R.classList.remove('exk-on', 'kb-open'); R.style.removeProperty('--kb'); kbNow = 0; }
+  }
+  function measure() { H = Math.round(root.getBoundingClientRect().height) || root.offsetHeight || 280; }
+  var liftEl = null, liftDy = 0, liftTr = '';
+  function unlift(immediate) {
+    var n = liftEl; if (!n) return; liftEl = null; liftDy = 0;
+    try {
+      if (immediate) { n.style.transition = 'none'; n.style.translate = ''; void n.offsetWidth; n.style.transition = liftTr; }
+      else { n.style.translate = ''; setTimeout(function () { try { if (n !== liftEl) n.style.transition = liftTr; } catch (e) { } }, 230); }
+    } catch (e) { }
+  }
+  function lift(fx, dy) {
+    if (liftEl && liftEl !== fx) unlift(true);
+    if (liftEl !== fx) { liftEl = fx; liftTr = fx.style.transition; void fx.offsetWidth; fx.style.transition = 'translate .18s ease'; }
+    liftDy = dy; fx.style.translate = '0 ' + (-dy) + 'px';
+  }
+  /* make sure the field you type in is above the keyboard (scroll the page, or lift a fixed pop-up) */
+  function reveal() {
+    if (!vis || !el) return;
+    try {
+      var prev = liftEl, prevDy = liftDy;
+      if (prev) { prev.style.transition = 'none'; prev.style.translate = ''; void prev.offsetWidth; }   // measure where the field would be WITHOUT the lift
+      var lim = W.innerHeight - kbNow - 10, r = el.getBoundingClientRect();
+      if (r.bottom > lim || r.top < 2) { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); r = el.getBoundingClientRect(); }
+      var fx = null, dy = 0;
+      if (r.bottom > lim) {
+        var a = el;
+        while (a && a !== D.body && a !== R) { if (getComputedStyle(a).position === 'fixed') { fx = a; break; } a = a.parentElement; }
+        if (fx) dy = Math.min(r.bottom - lim, Math.max(0, r.top - 8));
+      }
+      if (!fx || dy < 1) { if (prev) { liftEl = prev; unlift(true); } return; }
+      if (prev === fx && Math.abs(prevDy - dy) < 1) { fx.style.translate = '0 ' + (-dy) + 'px'; void fx.offsetWidth; fx.style.transition = 'translate .18s ease'; return; }
+      if (prev === fx) { liftEl = fx; fx.style.transition = 'translate .18s ease'; void fx.offsetWidth; liftDy = dy; fx.style.translate = '0 ' + (-dy) + 'px'; return; }
+      if (prev) { liftEl = prev; unlift(true); }
+      lift(fx, dy);
+    } catch (e) { }
+  }
+  function showFor(e) {
+    clearTimeout(hideT);
+    el = e; kind = kindOf(e);
+    build();
+    if (isNum()) layer = 'num'; else if (layer === 'num') layer = 'abc';
+    if (layer === 'emoji') layer = 'abc';
+    if (layer === 'sym1' || layer === 'sym2') layer = 'abc';
+    shift = 0; autoCap();
+    render(); suggest(); lastSig = sig();
+    if (!vis) {
+      vis = true; R.classList.add('exk-on'); root.classList.add('on'); measure();
+      if (kbNow <= 0) root.style.transform = 'translate3d(0,' + H + 'px,0)';
+      animateTo(H, true);
+    } else { measure(); if (kbNow !== H) animateTo(H, true); else reveal(); }
+  }
+  function hideKeyboard(blur) {
+    clearTimeout(hideT);
+    if (!vis) return;
+    vis = false; unlift(false); closePopup(); hidePv();
+    animateTo(0, false);
+    if (blur && el) { try { el.blur(); } catch (e) { } }
+  }
+  function schedHide() {
+    clearTimeout(hideT);
+    hideT = setTimeout(function () {
+      var a = D.activeElement;
+      if (a && eligible(a) && !a.__kbSkip) return;
+      hideKeyboard(false);
+    }, 90);
+  }
+
+  /* phone keyboard for ONE field (Hindi / Bengali typing) */
+  function useNative() {
+    var e = el; if (!e) return;
+    e.__kbSkip = 2; disarm(e);   /* 2 = we are about to blur + refocus this field ourselves */
+    vis = false; unlift(true); closePopup(); hidePv();
+    cancelAnimationFrame(anim); frame(0); finish(0);
+    try { e.blur(); } catch (x) { }
+    setTimeout(function () { try { e.focus(); } catch (x) { } }, 60);
+  }
+
+  /* ----------------------------------------------------------------- events */
+  D.addEventListener('focusin', function (ev) {
+    var t = ev.target;
+    if (!eligible(t)) { if (vis) schedHide(); return; }
+    if (t.__kbSkip) return;                       // this field uses the phone keyboard
+    arm(t);
+    var ty = (t.getAttribute('type') || '').toLowerCase();
+    if (t.tagName === 'INPUT' && (ty === 'number' || ty === 'email')) { t.__kbT = ty; try { t.type = 'text'; } catch (x) { } }
+    t.__kbV0 = t.value;
+    showFor(t);
+  }, true);
+  D.addEventListener('focusout', function (ev) {
+    var t = ev.target;
+    if (t && t.__kbT) {
+      var ty = t.__kbT; t.__kbT = null;
+      if (ty === 'number') { var v = String(t.value).replace(/[^0-9.\-]/g, ''); if (!isFinite(parseFloat(v))) v = ''; else v = v.replace(/\.$/, ''); t.value = v; }
+      try { t.type = ty; } catch (x) { }
+    }
+    if (t && t.__kbSkip === 2) t.__kbSkip = 1;                       // our own blur before the refocus: keep the phone keyboard
+    else if (t && t.__kbSkip === 1) { t.__kbSkip = 0; setTimeout(function () { if (eligible(t)) arm(t); }, 120); }   // the real leave: this field is custom again
+    if (t && t.__kbV0 != null) {
+      var changed = t.value !== t.__kbV0; t.__kbV0 = null;
+      if (changed && t.tagName && t.tagName !== 'DIV') { try { t.dispatchEvent(new Event('change', { bubbles: true })); } catch (x) { } }
+    }
+    schedHide();
+  }, true);
+  // tapping a field that already has focus (after the keyboard was hidden) brings the keyboard back
+  D.addEventListener('pointerup', function (ev) {
+    var t = ev.target;
+    if (t && eligible(t) && !t.__kbSkip && D.activeElement === t && !vis) showFor(t);
+  }, true);
+  var selT = 0;
+  D.addEventListener('selectionchange', function () { clearTimeout(selT); selT = setTimeout(syncExternal, 40); });
+  D.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && vis && ev.isTrusted) hideKeyboard(true); }, true);
+  // phone Back button: close the keyboard first
+  W.addEventListener('exama-back', function (e) {
+    if (!vis) return;
+    hideKeyboard(true);
+    try { e.preventDefault(); e.stopImmediatePropagation(); } catch (x) { }
+  }, true);
+  W.addEventListener('resize', function () { if (!vis) return; measure(); if (kbNow !== H && !anim) { frame(H); } reveal(); });
+  // the app's own keyboard sync must not fight with this keyboard while it is open
+  var origKb = W.__kb;
+  W.__kb = function (px) { if (vis) return; if (typeof origKb === 'function') return origKb(px); };
+
+  // arm every field now and every field the site adds later (before the first tap, so the phone keyboard never opens)
+  function boot() {
+    try { armAll(D); } catch (e) { }
+    try {
+      new MutationObserver(function (ms) {
+        for (var i = 0; i < ms.length; i++) {
+          var a = ms[i].addedNodes;
+          for (var j = 0; j < a.length; j++) {
+            var n = a[j]; if (n.nodeType !== 1) continue;
+            if (n.tagName === 'INPUT' || n.tagName === 'TEXTAREA') { if (eligible(n)) arm(n); }
+            else if (n.firstElementChild) armAll(n);
+          }
+        }
+      }).observe(D.documentElement, { childList: true, subtree: true });
+    } catch (e) { }
+    // safety: a field that was not armed yet is armed on the first touch
+    D.addEventListener('touchstart', function (ev) { var t = ev.target; if (t && t.closest) { var f = t.closest('input,textarea'); if (f && eligible(f)) arm(f); } }, { capture: true, passive: true });
+  }
+  if (D.readyState === 'loading') D.addEventListener('DOMContentLoaded', boot); else boot();
+
+  W.exKbd = { show: function (e) { if (eligible(e)) showFor(e); }, hide: function () { hideKeyboard(true); }, isOpen: function () { return vis; }, height: function () { return H; } };
 })();
 </script>
 </body>
