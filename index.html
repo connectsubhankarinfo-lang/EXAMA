@@ -7405,6 +7405,13 @@ html.is-tablet #feature-doc-view .gd-hero{padding-top:calc(max(2.25rem,env(safe-
                         </div>
                     </div>
 
+                    <label id="mat-important-wrap" for="mat-important" class="glass-card p-2.5 sm:p-3 rounded-xl sm:rounded-2xl flex items-center gap-3 cursor-pointer select-none" style="display:none">
+                        <input type="checkbox" id="mat-important" style="width:20px;height:20px;accent-color:#0f172a;flex-shrink:0;cursor:pointer">
+                        <span class="min-w-0">
+                            <span class="block text-xs sm:text-sm font-black text-gray-900 leading-tight"><i class="fa-solid fa-star mr-1" style="color:#f59e0b"></i>Important</span>
+                            <span class="block text-[10px] sm:text-[11px] font-medium text-gray-500 leading-tight mt-0.5">Tick to publish straight away. No admin approval needed.</span>
+                        </span>
+                    </label>
                     <button type="submit"
                         class="w-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-sm sm:text-base font-bold py-3 sm:py-4 rounded-xl sm:rounded-2xl active:scale-95 transition-all shadow-lg mt-1 sm:mt-2">Publish
                         Material</button>
@@ -10699,7 +10706,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
 
 
             import { initializeApp } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-app.js";
-            import { getFirestore, initializeFirestore, collection, addDoc, getDocs, getDocsFromServer, doc, setDoc, updateDoc, onSnapshot, deleteDoc, query, where, orderBy, arrayUnion, enableIndexedDbPersistence, limit, getDoc, writeBatch, runTransaction as fsRunTransaction, startAfter } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
+            import { getFirestore, initializeFirestore, collection, addDoc, getDocs, getDocsFromServer, doc, setDoc, updateDoc, onSnapshot, deleteDoc, query, where, orderBy, arrayUnion, enableIndexedDbPersistence, limit, getDoc, writeBatch, runTransaction as fsRunTransaction, startAfter, enableNetwork, disableNetwork } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
             // 🔥 NEW AUTH IMPORTS
             import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, updatePassword, reauthenticateWithCredential, EmailAuthProvider, RecaptchaVerifier, signInWithPhoneNumber } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-auth.js";
             import { getDatabase, ref, set, get, push, update, remove, onValue, off, onDisconnect, query as rtdbQuery, orderByChild, limitToLast, startAt, equalTo, endBefore, serverTimestamp as rtdbServerTimestamp, child, runTransaction } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-database.js";
@@ -11217,7 +11224,10 @@ setInterval(() => { attach(); tiles(); }, 1500);
 
             if (isFirebaseConfigured) {
                 const app = initializeApp(firebaseConfig);
-                try { db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true }); } catch (e) { db = getFirestore(app); }   // FIX: writes could stay on the phone when the default connection is blocked
+                // FIX: writes could stay on the phone when the default connection is blocked.
+                // FIX (2026-12-01): inside the Flutter app the WebView streaming connection was slow to confirm (budget "saved on phone", wallet coins late). The app now uses long polling from the first request; the browser keeps auto-detect (it already works there).
+                const __exApp = /EXAMA_APP/i.test(navigator.userAgent || '');
+                try { db = initializeFirestore(app, __exApp ? { experimentalForceLongPolling: true } : { experimentalAutoDetectLongPolling: true }); } catch (e) { db = getFirestore(app); }
                 auth = getAuth(app);
                 window.rtdb = getDatabase(app);
 
@@ -11226,6 +11236,21 @@ setInterval(() => { attach(); tiles(); }, 1500);
                 secondaryAuth = getAuth(secondaryApp);
 
                 enableIndexedDbPersistence(db).catch((err) => { /* Silently catch cache errors */ });
+
+                // FIX (2026-12-01), app only: Android freezes the WebView in the background and Firestore then waits (back-off, up to a minute)
+                // before it reconnects, so coins and budget saves were late after coming back. Reconnect at once on resume / when the internet returns.
+                if (__exApp) {
+                    let __hiddenAt = 0, __reT = 0, __reBusy = false;
+                    const __reconnect = () => {
+                        if (__reBusy) return; __reBusy = true;
+                        disableNetwork(db).catch(() => { }).then(() => enableNetwork(db)).catch(() => { }).then(() => { setTimeout(() => { __reBusy = false; }, 3000); try { window.__wltKick && window.__wltKick(); } catch (e) { } });
+                    };
+                    const __back = (force) => { if (force || (__hiddenAt && Date.now() - __hiddenAt > 15000)) { clearTimeout(__reT); __reT = setTimeout(__reconnect, 300); } __hiddenAt = 0; };
+                    document.addEventListener('visibilitychange', () => { if (document.hidden) __hiddenAt = Date.now(); else __back(false); });
+                    window.addEventListener('exama-pause', () => { if (!__hiddenAt) __hiddenAt = Date.now(); });
+                    window.addEventListener('exama-resume', () => __back(false));
+                    window.addEventListener('online', () => __back(true));
+                }
             }
 
             window.studentsDB = []; window.peerAudioDrafts = {}; window.annotatedImagesDraft = {}; window.examsDB = []; window.sessionsDB = []; window.__sessionsSynced = false; window.resultsDB = []; window.chatDB = []; window.noticesDB = []; window.peerMaterialsDB = []; window.peerAnswerScriptsDB = []; window.materialsDB = []; window.fitnessDB = []; window.weeklyTasksDB = []; window.studentTasksDB = []; window.syllabusTopicsDB = []; window.studentSyllabusProgressDB = []; window.currentWeekViewOffset = 0; window.currentRole = ''; window.loggedInMobile = ''; window.activeExamId = null; window.pendingPasskeyExamId = null; window.videosDB = []; window.activeVideoCategory = 'All';
@@ -20274,6 +20299,12 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
             };
             window.openMaterialUploadModal = function () { window.matFill('upload'); document.getElementById('material-upload-modal').classList.remove('hidden-view'); };
             setTimeout(() => { window.matFill('upload'); window.matFill('edit'); }, 0);
+            // "Important" tick is for students only (admin uploads are always published straight away)
+            setTimeout(() => {
+                const m = document.getElementById('material-upload-modal'); if (!m) return;
+                const sync = () => { const w = document.getElementById('mat-important-wrap'); if (w) w.style.display = window.currentRole === 'admin' ? 'none' : ''; };
+                sync(); new MutationObserver(sync).observe(m, { attributes: true, attributeFilter: ['class'] });
+            }, 0);
 
             window.submitStudyMaterial = async function () {
                 const topic = document.getElementById('mat-topic').value.trim();
@@ -20296,7 +20327,11 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     const isAdmin = window.currentRole === 'admin';
                     const uploaderName = window.studentsDB.find(s => s.mobile === window.loggedInMobile)?.name || (isAdmin ? 'EXAMA' : 'Student');
 
-                    const __newMatId = await window.dbSendMaterial({
+                    const impEl = document.getElementById('mat-important');
+                    const isImportant = !isAdmin && !!(impEl && impEl.checked);
+                    const autoLive = isAdmin || isImportant;   // admin or "Important" = published at once, no approval
+
+                    const __sendP = window.dbSendMaterial({
                         subject,
                         subSubject: subSubject || '',
                         topic,
@@ -20306,8 +20341,14 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                         uploader: uploaderName,
                         uploaderMobile: window.loggedInMobile,
                         timestamp: Date.now(),
-                        isApproved: isAdmin
+                        isApproved: autoLive,
+                        important: isImportant
                     });
+                    // Firestore only answers once the server has confirmed the write. On a slow or dropped connection that
+                    // never came back and the loader stayed on screen. The write is already saved on the device and syncs
+                    // by itself, so wait at most 7 seconds and carry on. A real error (e.g. permission) still shows below.
+                    __sendP.catch(err => { console.error(err); });
+                    const __newMatId = await Promise.race([__sendP, new Promise(r => setTimeout(() => r(''), 7000))]);
 
                     // Reset standard form fields
                     document.getElementById('form-upload-material').reset();
@@ -20329,7 +20370,8 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     document.getElementById('material-upload-modal').classList.add('hidden-view');
                     hideLoader();
 
-                    if (isAdmin) {
+                    if (impEl) impEl.checked = false;
+                    if (autoLive) {
                         window.showToast("Success", "Material Published Successfully!", "success");
                         window.pushToStudents("New material: " + title, [subject, topic].filter(Boolean).join(" • ") || "Open the Material Hub.");
                     } else {
@@ -22948,7 +22990,7 @@ setInterval(liveTick, 5000);
 let kickT = 0, kickN = 0; const kick = () => { clearTimeout(kickT); kickT = setTimeout(() => { if ((liveBusy || busy) && ++kickN < 20) return kick(); kickN = 0; liveTick(); }, 600); };   // if a check is running, try again shortly instead of dropping the request
 window.__wltKick = kick;   // called whenever runs / sessions / results change, so a finished goal pays within a second   // focus + visible + resume + online often fire together: ONE check, not four
 document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
-['focus', 'resume', 'online'].forEach(ev => window.addEventListener(ev, kick));
+['focus', 'resume', 'exama-resume', 'online'].forEach(ev => window.addEventListener(ev, kick));
 
 // ---------- screens (built only when the wallet button is tapped) ----------
 let tries2 = 0, lockUntil = 0, lastDoc = null;
@@ -23321,7 +23363,7 @@ async function loadRank(force, auto) {
         const above = mine ? L.slice(0, mi).reverse().find(x => x.balance > bal) : null;
         const hint = mine && mine.rank === 1 ? 'You are leading the class' : above ? (above.balance - bal + 1) + ' more coins to pass ' + esc(above.name) : 'Earn coins to climb the ranking';
         const isOff = navigator.onLine === false, why = R.err ? ' (' + esc(String(R.err.code || R.err.message || 'error')) + ')' : '';
-        let h = R.cache ? '<div class="st-tip" style="margin-bottom:10px"><i class="fa-solid fa-wifi"></i>' + (isOff ? 'You are offline. This is the last saved ranking; tap refresh when you are online.' : 'Could not reach the server, so this is the last saved ranking' + why + '. Tap refresh to try again.') + '</div>' : '';
+        let h = '';   // no connection notice on the wallet ranking
         if (R.cache && !isOff && !auto) setTimeout(() => { if (gen === rkGen && $('wlt-rank')) loadRank(true, true); }, 6000);   // online but the read failed: try once more by itself
         h += `<div class="rk-me"><span class="n">#${rk}</span><div style="min-width:0"><small>YOUR RANK</small><b>${hint}</b></div><div class="c">${coin(24)}${bal}</div></div>`;
         const T3 = L.slice(0, 3), C = ['linear-gradient(180deg,#fde68a,#f59e0b)', 'linear-gradient(180deg,#f1f5f9,#94a3b8)', 'linear-gradient(180deg,#fdba74,#c2410c)'], H = [104, 78, 58];
@@ -32673,7 +32715,7 @@ YOUR DIRECTIVES:
                     window.closeAddTransactionModal();
                     document.getElementById('budget-amount').value = '';
                     document.getElementById('budget-title').value = '';
-                    if (window.showToast) window.showToast(queued ? 'Saved on this phone' : 'Transaction saved!', queued ? 'It will upload when the internet is back.' : '', 'success');
+                    if (window.showToast) window.showToast('Transaction saved!', '', 'success');   // a slow server answer is not "no internet": the write is kept and sent by itself, a real error still shows from commit.catch above
                     if (window.renderBudgetDashboard) window.renderBudgetDashboard();
                 } catch (e) {
                     console.error("Budget save error:", e);
