@@ -14,6 +14,8 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-01 (k): Budget Manager: the pull-down that brings the balance card back no longer also opens the control panel (the touch handlers in script bm-hdr-js now run on window in the capture phase, before qp-js, and stop the event when they use it). Pull down once = card, pull down again = control panel.
+Change 2026-12-01 (j): Budget Manager card title (#bm-card-name) always shows the full name: no ellipsis, the font shrinks (14px down to 9px) to fit one line and wraps onto a second line only if even that is not enough (fitName in script bm-hdr-js).
 Change 2026-12-01 (i): Budget Manager: the soft shadow under the pinned block (#bm-stick) now only shows while the list is scrolled (it used to darken the first transaction at the top); more space between the pinned block and the first transaction.
 Change 2026-12-01 (h): Budget Manager: FIRST swipe / wheel turn folds the balance card (list does not move), the NEXT one really scrolls; pulling down at the very top brings the card back (script bm-hdr-js, touchmove / wheel handlers). The spare scroll room (--bm-pad) is gone.
 Change 2026-12-01 (g): Budget Manager header is fluid: the title auto-fits one line on every screen (script bm-hdr-js fit(), --bm-t, 11-26px), buttons / paddings / balance size scale with clamp(), short landscape phones get a compact header, and the fold animation runs on its own compositor layers with a requestAnimationFrame scroll handler.
@@ -49858,7 +49860,7 @@ div:has(>#budget-filter-all),div:has(>#room-filter-all){display:flex;gap:2px!imp
 .bm-hdr-card.bm-hc-off .bm-hdr-card-in{transform:translateY(-26px) scale(.94);opacity:0}
 #budget-manager-view #bm-hdr .wl-card{margin-bottom:34px!important}
 /* card title = student's name */
-#bm-card-name{flex:1;min-width:0;margin-right:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:uppercase}
+#bm-card-name{flex:1;min-width:0;margin-right:10px;overflow:visible;text-overflow:clip;white-space:nowrap;text-transform:uppercase;line-height:1.2;letter-spacing:.08em!important;overflow-wrap:anywhere}
 #bm-hdr .wl-card h3+button{flex:none}
 /* spare scroll room (set by script) so the list can always be scrolled far enough to fold the card */
 #bm-scroll::after{content:"";display:block;height:var(--bm-pad,0px);flex:none}
@@ -49890,7 +49892,7 @@ div:has(>#budget-filter-all),div:has(>#room-filter-all){display:flex;gap:2px!imp
 #bm-hdr h2 i{font-size:.9em;flex:none}
 #bm-hdr{padding-left:clamp(12px,4vw,24px)!important;padding-right:clamp(12px,4vw,24px)!important;contain:layout style}
 #budget-manager-view #budget-total-balance{font-size:clamp(26px,8.6vw,38px)!important}
-#bm-hdr .wl-card h3{font-size:clamp(11px,3.4vw,14px)!important}
+#bm-hdr .wl-card h3{font-size:var(--bm-nm,clamp(11px,3.4vw,14px))!important}
 #bm-hdr .wl-card .inline-flex .flex{padding-left:clamp(8px,3vw,16px);padding-right:clamp(8px,3vw,16px)}
 #bm-hdr .wl-card .inline-flex span{font-size:clamp(12px,3.7vw,16px)}
 /* smoother: own compositing layers, no repaint of the page behind while the card folds */
@@ -49931,6 +49933,16 @@ div:has(>#budget-filter-all),div:has(>#room-filter-all){display:flex;gap:2px!imp
     if (src) n = (src.textContent || '').trim();
     if (!n || n === 'Student') { try { n = (localStorage.getItem('exama_name') || '').trim(); } catch (e) { n = ''; } }
     nm.textContent = n || 'My Balance';
+    fitName();
+  }
+
+  /* full name always: shrink one line down to 9px, and if it still does not fit let it wrap onto a second line */
+  function fitName() {
+    if (!nm || !nm.clientWidth) return;
+    var f = (window.innerWidth >= 640) ? 15 : 14;
+    nm.style.whiteSpace = 'nowrap'; nm.style.setProperty('--bm-nm', f + 'px');
+    while (f > 9 && nm.scrollWidth > nm.clientWidth + 0.5) { f -= 0.5; nm.style.setProperty('--bm-nm', f + 'px'); }
+    if (nm.scrollWidth > nm.clientWidth + 0.5) { nm.style.whiteSpace = 'normal'; nm.style.setProperty('--bm-nm', '11px'); }
   }
 
   function pad() { if (sc.style.getPropertyValue('--bm-pad')) sc.style.removeProperty('--bm-pad'); }
@@ -49968,6 +49980,7 @@ div:has(>#budget-filter-all),div:has(>#room-filter-all){display:flex;gap:2px!imp
   }
   function fitSoon() { cancelAnimationFrame(fitQ); fitQ = requestAnimationFrame(fit); }
   window.addEventListener('resize', fitSoon);
+  window.addEventListener('resize', function () { fitName(); });
   window.addEventListener('orientationchange', function () { setTimeout(fitSoon, 250); });
   try { if (h2 && h2.parentNode) new ResizeObserver(fitSoon).observe(h2.parentNode); } catch (e) { }
   try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitSoon); } catch (e) { }
@@ -49976,9 +49989,12 @@ div:has(>#budget-filter-all),div:has(>#room-filter-all){display:flex;gap:2px!imp
   /* FIRST swipe / wheel turn at the top only folds the card (the list stays put); the NEXT one scrolls the list.
      Pulling down again at the very top brings the card back. */
   var ty = 0, tx = 0, used = false;
-  sc.addEventListener('touchstart', function (e) { var t = e.touches[0]; ty = t.clientY; tx = t.clientX; used = false; }, { passive: true });
-  sc.addEventListener('touchmove', function (e) {
-    var cancel = function () { if (e.cancelable) e.preventDefault(); };
+  window.addEventListener('touchstart', function (e) { if (!sc.contains(e.target)) return; var t = e.touches[0]; ty = t.clientY; tx = t.clientX; used = false; }, { passive: true, capture: true });
+  /* registered on window in the CAPTURE phase so it runs before the control panel's pull-down handler:
+     when this gesture is used to fold / bring back the card, the control panel must NOT also open. */
+  window.addEventListener('touchmove', function (e) {
+    if (!sc.contains(e.target)) return;
+    var cancel = function () { if (e.cancelable) e.preventDefault(); e.stopPropagation(); };
     if (used) { cancel(); return; }
     var t = e.touches[0], dy = t.clientY - ty, dx = t.clientX - tx;
     if (Math.abs(dy) < 6 || Math.abs(dx) > Math.abs(dy)) return;          /* wait for a clear vertical move */
@@ -49986,7 +50002,7 @@ div:has(>#budget-filter-all),div:has(>#room-filter-all){display:flex;gap:2px!imp
     if (!hid && sc.scrollTop <= 1 && dy < 0) { cancel(); used = true; if (!busy) hide(); }
     else if (hid && sc.scrollTop <= 1 && dy > 0) { cancel(); used = true; if (!busy) show(); }
     else if (busy) cancel();
-  }, { passive: false });
+  }, { passive: false, capture: true });
   sc.addEventListener('wheel', function (e) {
     if (Math.abs(e.deltaY) < 1) return;
     var busy = Date.now() < lock + 200;                                    /* swallow the tail of a trackpad flick */
