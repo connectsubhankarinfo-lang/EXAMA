@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-01 (l): Budget Manager / Budget Room: hold-to-delete red fill no longer starts while scrolling (it starts only after the finger rests ~0.2 s and is cancelled by any move / scroll; script ux-1201-js); Budget Room now uses the Budget Manager look (light green header, income / expense tiles, hold-to-delete on its rows); new search box + row count + net total for both lists and a one-time hold-to-delete hint (style bm-plus-css, script bm-plus-js).
 Change 2026-12-01 (k): Budget Manager: the pull-down that brings the balance card back no longer also opens the control panel (the touch handlers in script bm-hdr-js now run on window in the capture phase, before qp-js, and stop the event when they use it). Pull down once = card, pull down again = control panel.
 Change 2026-12-01 (j): Budget Manager card title (#bm-card-name) always shows the full name: no ellipsis, the font shrinks (14px down to 9px) to fit one line and wraps onto a second line only if even that is not enough (fitName in script bm-hdr-js).
 Change 2026-12-01 (i): Budget Manager: the soft shadow under the pinned block (#bm-stick) now only shows while the list is scrolled (it used to darken the first transaction at the top); more space between the pinned block and the first transaction.
@@ -35349,23 +35350,9 @@ async function loadDay(key) {
                                 </div>
                             </div>
                         </div>
-                        <div class="grid grid-cols-2 gap-3">
-                            <div class="bg-green-50 rounded-xl p-3 border border-green-100 shadow-sm">
-                                <p class="text-[10px] font-bold text-green-600 uppercase tracking-wider mb-1"><i class="fa-solid fa-arrow-down"></i> Weekly Income</p>
-                                <p class="text-lg font-black text-green-700 leading-none mb-1.5" id="room-total-income">₹0</p>
-                                <div class="border-t border-green-200/50 mt-1.5 pt-1.5 flex justify-between items-center">
-                                    <span class="text-[9px] font-bold text-green-600/80 uppercase">Life time</span>
-                                    <span class="text-[11px] font-black text-green-700" id="room-lifetime-income">₹0</span>
-                                </div>
-                            </div>
-                            <div class="bg-red-50 rounded-xl p-3 border border-red-100 shadow-sm">
-                                <p class="text-[10px] font-bold text-red-600 uppercase tracking-wider mb-1"><i class="fa-solid fa-arrow-up"></i> Weekly Expense</p>
-                                <p class="text-lg font-black text-red-700 leading-none mb-1.5" id="room-total-expense">₹0</p>
-                                <div class="border-t border-red-200/50 mt-1.5 pt-1.5 flex justify-between items-center">
-                                    <span class="text-[9px] font-bold text-red-600/80 uppercase">Life time</span>
-                                    <span class="text-[11px] font-black text-red-700" id="room-lifetime-expense">₹0</span>
-                                </div>
-                            </div>
+                        <div class="bm-ie" style="margin:0">
+                            <div class="bm-ie-c in"><div class="bm-ie-h"><span class="bm-ie-ic"><i class="fa-solid fa-arrow-down"></i></span><small>Weekly income</small></div><b id="room-total-income">₹0</b><div class="bm-ie-l"><span>Lifetime</span><em id="room-lifetime-income">₹0</em></div></div>
+                            <div class="bm-ie-c out"><div class="bm-ie-h"><span class="bm-ie-ic"><i class="fa-solid fa-arrow-up"></i></span><small>Weekly expense</small></div><b id="room-total-expense">₹0</b><div class="bm-ie-l"><span>Lifetime</span><em id="room-lifetime-expense">₹0</em></div></div>
                         </div>
                     </div>
                 </div>
@@ -35380,7 +35367,6 @@ async function loadDay(key) {
                         class="shrink-0 px-4 py-1.5 bg-white text-gray-600 rounded-full text-xs font-bold tracking-wide transition-all shadow-sm border border-gray-200">Expense</button>
                 </div>
 
-                <h3 class="font-black text-gray-900 mb-3 px-1 tracking-tight text-sm uppercase">Recent Transactions</h3>
                 <div id="room-transactions-list" class="space-y-2.5"></div>
             </div>
 
@@ -50022,26 +50008,115 @@ div:has(>#budget-filter-all),div:has(>#room-filter-all){display:flex;gap:2px!imp
 })();
 </script>
 <script id="ux-1201-js">
-/* Budget Manager: press and hold a transaction (about half a second) to delete it. The old confirm dialog still opens. */
+/* Budget Manager + Budget Room: press and HOLD a transaction (still finger, ~0.65 s) to delete it.
+   Fix (2026-12-01 l): scrolling used to start the red fill at once. Now the fill only starts after the finger has stayed still for ARM ms,
+   and any move / scroll / momentum-touch / second finger cancels it before it shows. */
 (function () {
-  var HOLD = 550, t = null, el = null, sx = 0, sy = 0;
-  function clear() { if (t) { clearTimeout(t); t = null; } if (el) { el.classList.remove('bm-holding'); el = null; } }
+  var ARM = 220, HOLD = 680, SEL = '#budget-transactions-list .bm-tx, #room-transactions-list .bm-tx';
+  var tA = null, tH = null, el = null, sx = 0, sy = 0, lastScroll = 0;
+  function clear() { clearTimeout(tA); clearTimeout(tH); tA = tH = null; if (el) { el.classList.remove('bm-holding'); el = null; } }
+  function txid(c) {
+    var id = c.getAttribute('data-txid'); if (id) return id;
+    var b = c.querySelector('button[onclick*="deleteRoomTransaction"]'), m = b && /'([^']+)'/.exec(b.getAttribute('onclick') || '');
+    return m ? m[1] : '';
+  }
   document.addEventListener('pointerdown', function (e) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    var c = e.target && e.target.closest ? e.target.closest('#budget-transactions-list .bm-tx') : null;
-    if (!c) return;
-    clear(); el = c; sx = e.clientX; sy = e.clientY;
-    c.classList.add('bm-holding');
-    t = setTimeout(function () {
-      var id = c.getAttribute('data-txid'); clear();
+    var c = e.target && e.target.closest ? e.target.closest(SEL) : null;
+    clear(); if (!c) return;
+    if (Date.now() - lastScroll < 160) return;                       /* finger landed on a list that is still scrolling */
+    el = c; sx = e.clientX; sy = e.clientY;
+    tA = setTimeout(function () { if (el === c) c.classList.add('bm-holding'); }, ARM);
+    tH = setTimeout(function () {
+      if (el !== c) return;
+      var id = txid(c); clear();
       try { if (navigator.vibrate) navigator.vibrate(25); } catch (_) { }
-      if (id && typeof window.deleteBudgetTransaction === 'function') window.deleteBudgetTransaction(id);
+      if (!id) return;
+      if (c.closest('#room-transactions-list')) { if (window.deleteRoomTransaction) window.deleteRoomTransaction(id); }
+      else if (window.deleteBudgetTransaction) window.deleteBudgetTransaction(id);
     }, HOLD);
   }, { passive: true });
-  document.addEventListener('pointermove', function (e) { if (t && (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10)) clear(); }, { passive: true });
-  ['pointerup', 'pointercancel'].forEach(function (n) { document.addEventListener(n, clear, { passive: true }); });
-  document.addEventListener('scroll', clear, { passive: true, capture: true });
-  document.addEventListener('contextmenu', function (e) { if (e.target && e.target.closest && e.target.closest('#budget-transactions-list .bm-tx')) e.preventDefault(); });
+  document.addEventListener('pointermove', function (e) { if (el && (Math.abs(e.clientX - sx) > 6 || Math.abs(e.clientY - sy) > 6)) clear(); }, { passive: true });
+  document.addEventListener('touchmove', function () { if (el) clear(); }, { passive: true, capture: true });
+  document.addEventListener('touchstart', function (e) { if (e.touches && e.touches.length > 1) clear(); }, { passive: true, capture: true });
+  document.addEventListener('wheel', function () { lastScroll = Date.now(); clear(); }, { passive: true, capture: true });
+  ['pointerup', 'pointercancel', 'dragstart'].forEach(function (n) { document.addEventListener(n, clear, { passive: true }); });
+  document.addEventListener('scroll', function () { lastScroll = Date.now(); clear(); }, { passive: true, capture: true });
+  document.addEventListener('contextmenu', function (e) { if (e.target && e.target.closest && e.target.closest(SEL)) e.preventDefault(); });
+})();
+</script>
+<style id="bm-plus-css">
+/* ===== 2026-12-01 (l): hold-to-delete fill, Budget Room in the Budget Manager theme, search + total ===== */
+.bm-tx.bm-holding::after{transition:transform .46s linear}
+.bm-tx{touch-action:pan-y}
+#room-transactions-list .bm-tx button{display:none!important}
+/* Budget Room = Budget Manager look: light green header, dark-green card glow, white rounded rows */
+#budget-room-view>div:first-child,#budget-room-detail-view>div:first-child{background:linear-gradient(180deg,#e9fbf0,#c8f3da)!important;color:#064e3b!important;box-shadow:none!important}
+#budget-room-view>div:first-child h2,#budget-room-view>div:first-child h2 i,#budget-room-detail-view>div:first-child h2,#budget-room-detail-view>div:first-child h2 i{color:#064e3b!important;text-transform:uppercase;letter-spacing:.06em}
+#budget-room-view>div:first-child p,#budget-room-detail-view>div:first-child p{color:#047857!important}
+#budget-room-view>div:first-child button,#budget-room-detail-view>div:first-child button{background:rgba(6,78,59,.1)!important;color:#064e3b!important;box-shadow:none!important}
+#budget-room-detail-view>div:first-child button:active,#budget-room-view>div:first-child button:active{background:rgba(6,78,59,.2)!important}
+#budget-room-detail-view>div:first-child{padding-bottom:16px!important}
+#budget-room-detail-view #room-balance{font-size:clamp(26px,8.6vw,38px)}
+#room-hub-list>*{border:0!important;border-radius:22px!important;background:#fff!important;box-shadow:0 1px 0 rgba(15,23,42,.04),0 10px 24px -18px rgba(15,23,42,.35)!important}
+#room-create-fab,#room-fab,#bm-fab{background:linear-gradient(135deg,#059669,#10b981)!important;border-color:#34d399!important}
+/* search + total of the rows on screen */
+.bm-sx{display:flex;align-items:center;gap:8px;margin:2px 0 10px;padding:0 12px;height:40px;border-radius:14px;background:#fff;box-shadow:0 1px 0 rgba(15,23,42,.04),0 8px 20px -16px rgba(15,23,42,.35);color:#94a3b8}
+.bm-sx input{flex:1;min-width:0;border:0;outline:0;background:transparent;font:700 13px/1 inherit;color:#0f172a;-webkit-user-select:text;user-select:text}
+.bm-sx input::placeholder{color:#94a3b8;font-weight:600}
+.bm-sx button{width:24px;height:24px;border-radius:50%;border:0;background:#ecfdf5;color:#059669;font-size:11px;display:none}
+.bm-sx.has button{display:block}
+.bm-sum{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 2px 10px;font-size:11px;font-weight:800;color:#64748b}
+.bm-sum b{font-variant-numeric:tabular-nums}.bm-sum b.p{color:#15803d}.bm-sum b.n{color:#dc2626}
+.bm-hint{margin:0 2px 10px;padding:9px 12px;border-radius:14px;background:#ecfdf5;color:#047857;font-size:11px;font-weight:700;display:flex;gap:8px;align-items:center}
+.bm-hint button{margin-left:auto;border:0;background:transparent;color:#047857;font-weight:900}
+.bm-empty{padding:26px 10px;text-align:center;color:#94a3b8;font-size:12px;font-weight:700}
+</style>
+<script id="bm-plus-js">
+/* Budget Manager + Budget Room extras: search box, "showing N rows / net total", one-time hold-to-delete hint.
+   Works on the rows already drawn (no data changes); re-applies itself whenever the list is redrawn. */
+(function () {
+  function setup(listId, anchor, key) {
+    var list = document.getElementById(listId); if (!list || list.dataset.bmx) return; list.dataset.bmx = 1;
+    var box = document.createElement('div');
+    box.innerHTML = '<div class="bm-sx"><i class="fa-solid fa-magnifying-glass"></i><input type="search" placeholder="Search title, method or amount" autocomplete="off"><button type="button" aria-label="Clear"><i class="fa-solid fa-xmark"></i></button></div><div class="bm-sum"><span></span><b></b></div>';
+    var sx = box.firstChild, sum = box.lastChild, inp = sx.querySelector('input'), clr = sx.querySelector('button');
+    var hint = null; try { if (!localStorage.getItem('bm_hint_' + key)) { hint = document.createElement('div'); hint.className = 'bm-hint'; hint.innerHTML = '<i class="fa-solid fa-hand-pointer"></i><span>Press and hold a transaction to delete it.</span><button type="button">OK</button>'; hint.querySelector('button').onclick = function () { try { localStorage.setItem('bm_hint_' + key, '1'); } catch (e) { } hint.remove(); hint = null; }; } } catch (e) { }
+    if (anchor === 'stick') { var st = document.getElementById('bm-stick'); if (!st) return; st.appendChild(sx); st.appendChild(sum); }
+    else { list.parentNode.insertBefore(sx, list); list.parentNode.insertBefore(sum, list); }
+    if (hint) list.parentNode.insertBefore(hint, list);
+    var busy = false, empty = null;
+    function apply() {
+      if (busy) return; busy = true;
+      var q = inp.value.trim().toLowerCase(), rows = list.children, shown = 0, net = 0, tot = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i]; if (r.id && /scroll-trigger/.test(r.id)) continue;
+        if (r.classList.contains('bm-empty')) continue;
+        if (r.dataset.txid || r.querySelector('.font-black')) tot++;
+        var t = (r.textContent || '').toLowerCase(), ok = !q || t.indexOf(q) > -1;
+        r.style.display = ok ? '' : 'none';
+        if (ok && (r.dataset.txid || r.classList.contains('bm-tx'))) {
+          shown++; var m = /([+-])\s*₹\s*([\d,]+(?:\.\d+)?)/.exec(r.textContent || '');
+          if (m) net += (m[1] === '-' ? -1 : 1) * parseFloat(m[2].replace(/,/g, ''));
+        }
+      }
+      sx.classList.toggle('has', !!q);
+      sum.firstChild.textContent = q ? shown + ' match' + (shown === 1 ? '' : 'es') : shown + ' transaction' + (shown === 1 ? '' : 's');
+      var b = sum.lastChild; b.textContent = shown ? (net < 0 ? '-' : '+') + '₹' + Math.abs(net).toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '';
+      b.className = net < 0 ? 'n' : 'p';
+      if (q && !shown && tot) { if (!empty) { empty = document.createElement('div'); empty.className = 'bm-empty'; } empty.textContent = 'No transaction matches “' + inp.value.trim() + '”'; if (!empty.parentNode) list.appendChild(empty); }
+      else if (empty && empty.parentNode) empty.remove();
+      busy = false;
+    }
+    inp.addEventListener('input', apply);
+    clr.onclick = function () { inp.value = ''; apply(); inp.focus(); };
+    new MutationObserver(function () { if (!busy) { mark(); apply(); } }).observe(list, { childList: true });
+    function mark() { if (listId !== 'room-transactions-list') return; Array.prototype.forEach.call(list.children, function (r) { if (r.querySelector && r.querySelector('button[onclick*="deleteRoomTransaction"]')) r.classList.add('bm-tx'); }); }
+    mark(); apply();
+  }
+  function init() { setup('budget-transactions-list', 'stick', 'bm'); setup('room-transactions-list', 'list', 'room'); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+  setTimeout(init, 800);
 })();
 </script>
 <!-- ===== ex-kbd (2026-11-30, v2): EXAMA KEYBOARD, a Google-style (Gboard look) keyboard drawn INSIDE the page =====
