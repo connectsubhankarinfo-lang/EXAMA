@@ -14,6 +14,8 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-01 (n): Budget Room detail screen is now an exact copy of the Budget Manager screen (light green header, balance card that folds on scroll, pinned weekly tiles + All / Income / Expense + search icon, hold-to-delete, same rows). Copies: style rm-hdr-css and script rm-hdr-js (same as bm-hdr-css / bm-hdr-js with rm- ids). Room-only: members button, "Who spent what" sheet (scale icon, script rm-plus-js, uses window.__roomTxs), ended banner, admin reset / end buttons. The dark "own theme" for Budget Room was removed.
+Change 2026-12-01 (m): Budget Room has its own theme (deep emerald hero, floating balance card, green pill switcher, accent-bar rows; css bm-plus-css). Search is now an icon at the end of the All / Income / Expense switcher (Budget Manager and Budget Room): tap it and the search bar slides over the tabs. The row count / net total line was removed (script bm-plus-js).
 Change 2026-12-01 (l): Budget Manager / Budget Room: hold-to-delete red fill no longer starts while scrolling (it starts only after the finger rests ~0.2 s and is cancelled by any move / scroll; script ux-1201-js); Budget Room now uses the Budget Manager look (light green header, income / expense tiles, hold-to-delete on its rows); new search box + row count + net total for both lists and a one-time hold-to-delete hint (style bm-plus-css, script bm-plus-js).
 Change 2026-12-01 (k): Budget Manager: the pull-down that brings the balance card back no longer also opens the control panel (the touch handlers in script bm-hdr-js now run on window in the capture phase, before qp-js, and stop the event when they use it). Pull down once = card, pull down again = control panel.
 Change 2026-12-01 (j): Budget Manager card title (#bm-card-name) always shows the full name: no ellipsis, the font shrinks (14px down to 9px) to fit one line and wraps onto a second line only if even that is not enough (fitName in script bm-hdr-js).
@@ -32893,7 +32895,7 @@ YOUR DIRECTIVES:
                     R.currentId = id; R.txs = []; R.filter = 'all'; R.limit = 6;
                     if (R.txUnsub) { try { R.txUnsub(); } catch (e) { } }
                     R.txUnsub = onSnapshot(collection(db, ROOMS, id, 'transactions'), snap => {
-                        R.txs = []; snap.forEach(d => R.txs.push({ id: d.id, ...d.data() }));
+                        R.txs = []; snap.forEach(d => R.txs.push({ id: d.id, ...d.data() })); window.__roomTxs = R.txs;
                         const h = window.location.hash.replace('#', '');
                         if (h === 'budget-room-detail') window.renderRoomDetail();
                         if (h === 'budget-track' && typeof window.__trackSource === 'function' && window.renderBudgetTrackView) window.renderBudgetTrackView();
@@ -35276,100 +35278,60 @@ async function loadDay(key) {
         <!-- ============================================== -->
         <!-- BUDGET ROOM : DETAIL (same interface as Budget Manager) -->
         <!-- ============================================== -->
-        <div id="budget-room-detail-view"
-            class="hidden-view absolute inset-0 bg-[#f8fafc] z-[86] flex flex-col slide-left">
-            <div
-                class="hdr-r bg-gradient-to-r from-green-500 to-emerald-600 text-white pt-10 sm:pt-12 pb-4 px-4 sm:px-5 flex items-center gap-3 sm:gap-4 shadow-lg relative z-10">
-                <button onclick="window.safeBack()"
-                    class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 flex items-center justify-center bg-white/20 rounded-full active:scale-90 transition-all">
-                    <i class="fa-solid fa-arrow-left text-sm sm:text-base"></i>
-                </button>
+        <div id="budget-room-detail-view" class="hidden-view absolute inset-0 bg-[#f8fafc] z-[86] flex flex-col slide-left">
+            <div id="rm-hdr" class="hdr-r bm-hdr pt-10 sm:pt-12 pb-4 px-4 sm:px-5 flex flex-col relative z-10">
+                <div class="bm-hdr-row flex items-center gap-3 sm:gap-4">
+                <button onclick="window.safeBack()" class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 flex items-center justify-center bg-white/20 rounded-full active:scale-90 transition-all"><i class="fa-solid fa-arrow-left text-sm sm:text-base"></i></button>
                 <div class="flex-1 min-w-0">
-                    <h2 class="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2 truncate"><i
-                            class="fa-solid fa-door-open"></i> <span id="room-title" class="truncate">Budget Room</span>
-                    </h2>
-                    <p id="room-subtitle"
-                        class="text-[10px] sm:text-xs font-bold text-green-100 uppercase tracking-widest mt-0.5 truncate">
-                        Shared Budget</p>
+                    <h2 class="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2 truncate"><i class="fa-solid fa-door-open"></i> <span id="room-title" class="truncate">Budget Room</span></h2>
+                    <p id="room-subtitle" class="text-[10px] sm:text-xs font-bold uppercase tracking-widest mt-0.5 truncate">Shared Budget</p>
                 </div>
-                <!-- Admin only: reset + end (symbol only) -->
-                <button id="room-btn-reset" onclick="window.resetBudgetRoom()" title="Reset room"
-                    class="hidden w-9 h-9 sm:w-10 sm:h-10 shrink-0 items-center justify-center bg-green-500/90 text-white rounded-full active:scale-90 transition-all shadow-sm hover:bg-red-600">
-                    <i class="fa-solid fa-rotate-left text-sm sm:text-base"></i>
-                </button>
-                <button id="room-btn-end" onclick="window.endBudgetRoom()" title="End room"
-                    class="hidden w-9 h-9 sm:w-10 sm:h-10 shrink-0 items-center justify-center bg-green-500/90 text-white rounded-full active:scale-90 transition-all shadow-sm hover:bg-red-600">
-                    <i class="fa-solid fa-power-off text-sm sm:text-base"></i>
-                </button>
-            </div>
-
-            <div class="flex-1 overflow-y-auto p-4 sm:p-5 relative z-0 pb-24">
-                <!-- Ended banner -->
-                <div id="room-ended-banner" class="hidden mb-4"></div>
-
-                <!-- Summary Card -->
-                <div class="wl-card relative overflow-hidden rounded-[24px] shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-white/80 backdrop-blur-3xl transform-gpu mb-4 sm:mb-5 font-sans"
-                    style="background: rgba(255, 255, 255, 0.75);">
+                <button id="room-btn-reset" onclick="window.resetBudgetRoom()" title="Reset room" class="hidden w-9 h-9 sm:w-10 sm:h-10 shrink-0 items-center justify-center rounded-full active:scale-90 transition-all"><i class="fa-solid fa-rotate-left text-sm sm:text-base"></i></button>
+                <button id="room-btn-end" onclick="window.endBudgetRoom()" title="End room" class="hidden w-9 h-9 sm:w-10 sm:h-10 shrink-0 items-center justify-center rounded-full active:scale-90 transition-all"><i class="fa-solid fa-power-off text-sm sm:text-base"></i></button>
+                </div>
+                <div id="rm-hdr-card" class="bm-hdr-card"><div class="bm-hdr-card-in">
+                <div class="wl-card relative overflow-hidden rounded-[24px] shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-white/80 backdrop-blur-3xl transform-gpu mb-4 sm:mb-5 font-sans" style="background: rgba(255, 255, 255, 0.75);">
                     <div class="absolute -top-10 -left-10 w-48 h-48 bg-green-300/20 rounded-full blur-[40px] pointer-events-none"></div>
                     <div class="absolute -bottom-10 -right-10 w-48 h-48 bg-emerald-300/20 rounded-full blur-[40px] pointer-events-none"></div>
                     <div class="relative z-10 p-5">
-                        <div class="flex justify-between items-center mb-4 gap-2">
-                            <h3 class="font-bold text-green-900 text-base">ROOM BALANCE</h3>
-                            <div class="flex items-center gap-2">
-                                <button onclick="window.openRoomMembers()"
-                                    class="bg-white/80 text-green-700 px-3 py-1.5 rounded-full text-[10px] sm:text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-sm border border-green-200 hover:bg-white transition-all">
-                                    <i class="fa-solid fa-users"></i> <span id="room-member-count">0</span>
-                                </button>
-                                <button onclick="window.openBudgetTrack(true)"
-                                    class="bg-white/80 text-green-700 px-3 py-1.5 rounded-full text-[10px] sm:text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-sm border border-green-200 hover:bg-white transition-all">
-                                    <i class="fa-solid fa-chart-pie"></i> Track
-                                </button>
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 id="rm-card-name" class="font-bold text-green-900 text-base">ROOM BALANCE</h3>
+                            <div class="flex items-center gap-1.5" style="flex:none">
+                                <button onclick="window.openRoomMembers()" class="bg-white/80 text-green-700 px-3 py-1.5 rounded-full text-[10px] sm:text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-sm border border-green-200 hover:bg-white transition-all"><i class="fa-solid fa-users"></i> <span id="room-member-count">0</span></button>
+                                <button onclick="window.openRoomSplit()" title="Who spent what" class="bg-white/80 text-green-700 px-3 py-1.5 rounded-full text-[10px] sm:text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-sm border border-green-200 hover:bg-white transition-all"><i class="fa-solid fa-scale-balanced"></i></button>
+                                <button onclick="window.openBudgetTrack(true)" class="bg-white/80 text-green-700 px-3 py-1.5 rounded-full text-[10px] sm:text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-sm border border-green-200 hover:bg-white transition-all"><i class="fa-solid fa-chart-pie"></i> Track</button>
                             </div>
                         </div>
-
                         <div class="flex items-center justify-between mb-4">
                             <div class="text-3xl font-black text-gray-900" id="room-balance">₹0</div>
                             <div id="room-members-strip"></div>
                         </div>
-
                         <div class="flex justify-center mb-4 sm:mb-5">
-                            <div
-                                class="inline-flex items-center bg-white/60 backdrop-blur-md rounded-full shadow-[0_8px_30px_rgb(0,0,0,0.06)] border border-white/80 px-1.5 py-1.5 transition-transform hover:scale-105 duration-300">
-                                <div class="flex items-center gap-2 px-3 sm:px-4 py-1.5" title="Online Balance">
-                                    <div class="w-6 h-6 rounded-full bg-gradient-to-br from-gray-700 to-gray-900 flex items-center justify-center shadow-sm">
-                                        <i class="fa-solid fa-mobile text-white text-[10px] sm:text-[11px]"></i>
-                                    </div>
-                                    <span id="room-online-balance" class="text-sm sm:text-base font-black text-gray-900 tracking-tight">₹0</span>
-                                </div>
+                            <div class="inline-flex items-center bg-white/60 backdrop-blur-md rounded-full shadow-[0_8px_30px_rgb(0,0,0,0.06)] border border-white/80 px-1.5 py-1.5">
+                                <div class="flex items-center gap-2 px-3 sm:px-4 py-1.5" title="Online Balance"><div class="w-6 h-6 rounded-full bg-gradient-to-br from-gray-700 to-gray-900 flex items-center justify-center shadow-sm"><i class="fa-solid fa-mobile text-white text-[10px] sm:text-[11px]"></i></div><span id="room-online-balance" class="text-sm sm:text-base font-black text-gray-900 tracking-tight">₹0</span></div>
                                 <div class="w-0.5 h-6 bg-gradient-to-b from-transparent via-gray-200 to-transparent mx-1"></div>
-                                <div class="flex items-center gap-2 px-3 sm:px-4 py-1.5" title="Cash Balance">
-                                    <div class="w-6 h-6 rounded-full bg-gradient-to-br from-gray-700 to-gray-900 flex items-center justify-center shadow-sm">
-                                        <i class="fa-solid fa-wallet text-white text-[10px] sm:text-[11px]"></i>
-                                    </div>
-                                    <span id="room-cash-balance" class="text-sm sm:text-base font-black text-gray-900 tracking-tight">₹0</span>
-                                </div>
+                                <div class="flex items-center gap-2 px-3 sm:px-4 py-1.5" title="Cash Balance"><div class="w-6 h-6 rounded-full bg-gradient-to-br from-gray-700 to-gray-900 flex items-center justify-center shadow-sm"><i class="fa-solid fa-wallet text-white text-[10px] sm:text-[11px]"></i></div><span id="room-cash-balance" class="text-sm sm:text-base font-black text-gray-900 tracking-tight">₹0</span></div>
                             </div>
-                        </div>
-                        <div class="bm-ie" style="margin:0">
-                            <div class="bm-ie-c in"><div class="bm-ie-h"><span class="bm-ie-ic"><i class="fa-solid fa-arrow-down"></i></span><small>Weekly income</small></div><b id="room-total-income">₹0</b><div class="bm-ie-l"><span>Lifetime</span><em id="room-lifetime-income">₹0</em></div></div>
-                            <div class="bm-ie-c out"><div class="bm-ie-h"><span class="bm-ie-ic"><i class="fa-solid fa-arrow-up"></i></span><small>Weekly expense</small></div><b id="room-total-expense">₹0</b><div class="bm-ie-l"><span>Lifetime</span><em id="room-lifetime-expense">₹0</em></div></div>
                         </div>
                     </div>
                 </div>
-
-                <!-- Filters -->
-                <div class="flex gap-2 mb-4 overflow-x-auto no-scrollbar py-1">
-                    <button onclick="window.filterBudgetRoom('all')" id="room-filter-all"
-                        class="shrink-0 px-4 py-1.5 bg-gray-900 text-white rounded-full text-xs font-bold tracking-wide transition-all shadow-md">All</button>
-                    <button onclick="window.filterBudgetRoom('income')" id="room-filter-income"
-                        class="shrink-0 px-4 py-1.5 bg-white text-gray-600 rounded-full text-xs font-bold tracking-wide transition-all shadow-sm border border-gray-200">Income</button>
-                    <button onclick="window.filterBudgetRoom('expense')" id="room-filter-expense"
-                        class="shrink-0 px-4 py-1.5 bg-white text-gray-600 rounded-full text-xs font-bold tracking-wide transition-all shadow-sm border border-gray-200">Expense</button>
+                </div></div>
+            </div>
+            <div id="rm-scroll" class="flex-1 overflow-y-auto p-4 sm:p-5 relative z-0 pb-24">
+                <div id="room-ended-banner" class="hidden mb-4"></div>
+                <div id="rm-stick" class="bm-stick">
+                <div class="bm-ie">
+                    <div class="bm-ie-c in"><div class="bm-ie-h"><span class="bm-ie-ic"><i class="fa-solid fa-arrow-down"></i></span><small>Weekly income</small></div><b id="room-total-income">₹0</b><div class="bm-ie-l"><span>Lifetime</span><em id="room-lifetime-income">₹0</em></div></div>
+                    <div class="bm-ie-c out"><div class="bm-ie-h"><span class="bm-ie-ic"><i class="fa-solid fa-arrow-up"></i></span><small>Weekly expense</small></div><b id="room-total-expense">₹0</b><div class="bm-ie-l"><span>Lifetime</span><em id="room-lifetime-expense">₹0</em></div></div>
                 </div>
-
+                <div class="flex gap-2 mb-4 overflow-x-auto no-scrollbar py-1">
+                    <button onclick="window.filterBudgetRoom('all')" id="room-filter-all" class="shrink-0 px-4 py-1.5 bg-gray-900 text-white rounded-full text-xs font-bold tracking-wide transition-all shadow-md">All</button>
+                    <button onclick="window.filterBudgetRoom('income')" id="room-filter-income" class="shrink-0 px-4 py-1.5 bg-white text-gray-600 rounded-full text-xs font-bold tracking-wide transition-all shadow-sm border border-gray-200">Income</button>
+                    <button onclick="window.filterBudgetRoom('expense')" id="room-filter-expense" class="shrink-0 px-4 py-1.5 bg-white text-gray-600 rounded-full text-xs font-bold tracking-wide transition-all shadow-sm border border-gray-200">Expense</button>
+                </div>
+                </div>
                 <div id="room-transactions-list" class="space-y-2.5"></div>
             </div>
-
             <button id="room-fab" onclick="window.openRoomAddTransaction()"
                 class="fixed bottom-6 right-6 w-14 h-14 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-full flex items-center justify-center shadow-xl active:scale-90 transition-transform z-50 group border border-green-400">
                 <i class="fa-solid fa-plus text-xl group-hover:rotate-90 transition-transform duration-300"></i>
@@ -50050,73 +50012,299 @@ div:has(>#budget-filter-all),div:has(>#room-filter-all){display:flex;gap:2px!imp
 .bm-tx.bm-holding::after{transition:transform .46s linear}
 .bm-tx{touch-action:pan-y}
 #room-transactions-list .bm-tx button{display:none!important}
-/* Budget Room = Budget Manager look: light green header, dark-green card glow, white rounded rows */
-#budget-room-view>div:first-child,#budget-room-detail-view>div:first-child{background:linear-gradient(180deg,#e9fbf0,#c8f3da)!important;color:#064e3b!important;box-shadow:none!important}
-#budget-room-view>div:first-child h2,#budget-room-view>div:first-child h2 i,#budget-room-detail-view>div:first-child h2,#budget-room-detail-view>div:first-child h2 i{color:#064e3b!important;text-transform:uppercase;letter-spacing:.06em}
-#budget-room-view>div:first-child p,#budget-room-detail-view>div:first-child p{color:#047857!important}
-#budget-room-view>div:first-child button,#budget-room-detail-view>div:first-child button{background:rgba(6,78,59,.1)!important;color:#064e3b!important;box-shadow:none!important}
-#budget-room-detail-view>div:first-child button:active,#budget-room-view>div:first-child button:active{background:rgba(6,78,59,.2)!important}
-#budget-room-detail-view>div:first-child{padding-bottom:16px!important}
-#budget-room-detail-view #room-balance{font-size:clamp(26px,8.6vw,38px)}
+/* Budget Room list screen = Budget Manager look */
+#budget-room-view>div:first-child{background:linear-gradient(180deg,#e9fbf0,#c8f3da)!important;color:#064e3b!important;box-shadow:none!important}
+#budget-room-view>div:first-child h2,#budget-room-view>div:first-child h2 i{color:#064e3b!important;text-transform:uppercase;letter-spacing:.06em}
+#budget-room-view>div:first-child p{color:#047857!important}
+#budget-room-view>div:first-child button{background:rgba(6,78,59,.1)!important;color:#064e3b!important;box-shadow:none!important}
 #room-hub-list>*{border:0!important;border-radius:22px!important;background:#fff!important;box-shadow:0 1px 0 rgba(15,23,42,.04),0 10px 24px -18px rgba(15,23,42,.35)!important}
 #room-create-fab,#room-fab,#bm-fab{background:linear-gradient(135deg,#059669,#10b981)!important;border-color:#34d399!important}
-/* search + total of the rows on screen */
-.bm-sx{display:flex;align-items:center;gap:8px;margin:2px 0 10px;padding:0 12px;height:40px;border-radius:14px;background:#fff;box-shadow:0 1px 0 rgba(15,23,42,.04),0 8px 20px -16px rgba(15,23,42,.35);color:#94a3b8}
-.bm-sx input{flex:1;min-width:0;border:0;outline:0;background:transparent;font:700 13px/1 inherit;color:#0f172a;-webkit-user-select:text;user-select:text}
-.bm-sx input::placeholder{color:#94a3b8;font-weight:600}
-.bm-sx button{width:24px;height:24px;border-radius:50%;border:0;background:#ecfdf5;color:#059669;font-size:11px;display:none}
-.bm-sx.has button{display:block}
-.bm-sum{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 2px 10px;font-size:11px;font-weight:800;color:#64748b}
-.bm-sum b{font-variant-numeric:tabular-nums}.bm-sum b.p{color:#15803d}.bm-sum b.n{color:#dc2626}
+/* room-only: split sheet */
+#rm-split{position:fixed;inset:0;z-index:120;display:none;align-items:flex-end;justify-content:center;background:rgba(2,44,34,.5);backdrop-filter:blur(3px)}
+#rm-split.on{display:flex}
+#rm-split .sh{width:100%;max-width:520px;max-height:82vh;overflow:auto;background:#f8fafc;border-radius:28px 28px 0 0;padding:18px 16px calc(22px + env(safe-area-inset-bottom,0px));animation:rmUp .3s cubic-bezier(.2,.8,.2,1)}
+@keyframes rmUp{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
+#rm-split .hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+#rm-split .hd b{font-size:16px;font-weight:900;color:#064e3b}
+#rm-split .hd button{width:32px;height:32px;border-radius:50%;border:0;background:#ecfdf5;color:#059669}
+#rm-split .tp{padding:12px 14px;border-radius:18px;background:linear-gradient(135deg,#064e3b,#047857);color:#fff;font-size:12px;font-weight:700;margin-bottom:12px}
+#rm-split .tp b{display:block;font-size:22px;font-weight:900;margin-top:2px}
+#rm-split .mr{background:#fff;border-radius:18px;padding:12px 14px;margin-bottom:8px;box-shadow:0 10px 24px -18px rgba(15,23,42,.35)}
+#rm-split .mr .t{display:flex;justify-content:space-between;gap:8px;font-weight:900;font-size:13px;color:#0f172a}
+#rm-split .mr .t em{font-style:normal;color:#dc2626}
+#rm-split .mr .s{display:flex;justify-content:space-between;font-size:11px;font-weight:700;color:#64748b;margin-top:4px}
+#rm-split .mr .s i{font-style:normal;color:#15803d}
+#rm-split .bar{height:6px;border-radius:9px;background:#ecfdf5;margin-top:8px;overflow:hidden}
+#rm-split .bar span{display:block;height:100%;border-radius:9px;background:linear-gradient(90deg,#10b981,#059669)}
+#rm-split .no{padding:30px;text-align:center;color:#94a3b8;font-weight:700;font-size:12px}
+/* search: icon in the tab switcher, the search bar slides over the tabs */
+.bm-sbtn{flex:none;margin-left:auto;position:sticky;right:0;width:34px;height:34px;border-radius:50%;border:0;background:#fff;color:#059669;box-shadow:0 1px 0 rgba(15,23,42,.06),0 6px 14px -8px rgba(15,23,42,.35);display:grid;place-items:center;font-size:13px}
+.bm-sov{position:absolute;z-index:6;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;border-radius:999px;background:#fff;color:#059669;box-shadow:0 8px 20px -10px rgba(5,150,105,.55);clip-path:inset(0 0 0 100% round 999px);opacity:0;pointer-events:none;transition:clip-path .34s cubic-bezier(.4,0,.2,1),opacity .2s ease}
+.bm-sov.on{clip-path:inset(0 0 0 0 round 999px);opacity:1;pointer-events:auto}
+.bm-sov input{flex:1;min-width:0;border:0;outline:0;background:transparent;font:700 13px/1 inherit;color:#0f172a;-webkit-user-select:text;user-select:text}
+.bm-sov input::placeholder{color:#94a3b8;font-weight:600}
+.bm-sov button{flex:none;width:28px;height:28px;border-radius:50%;border:0;background:#ecfdf5;color:#059669;font-size:12px}
 .bm-hint{margin:0 2px 10px;padding:9px 12px;border-radius:14px;background:#ecfdf5;color:#047857;font-size:11px;font-weight:700;display:flex;gap:8px;align-items:center}
 .bm-hint button{margin-left:auto;border:0;background:transparent;color:#047857;font-weight:900}
 .bm-empty{padding:26px 10px;text-align:center;color:#94a3b8;font-size:12px;font-weight:700}
+@media(prefers-reduced-motion:reduce){.bm-sov{transition:none}}
 </style>
 <script id="bm-plus-js">
-/* Budget Manager + Budget Room extras: search box, "showing N rows / net total", one-time hold-to-delete hint.
-   Works on the rows already drawn (no data changes); re-applies itself whenever the list is redrawn. */
+/* Budget Manager + Budget Room: search icon at the end of the All / Income / Expense switcher; tap it and the search bar slides over the tabs.
+   Filters the rows already drawn (re-applies after every redraw). Also a one-time hold-to-delete hint. */
 (function () {
-  function setup(listId, anchor, key) {
-    var list = document.getElementById(listId); if (!list || list.dataset.bmx) return; list.dataset.bmx = 1;
-    var box = document.createElement('div');
-    box.innerHTML = '<div class="bm-sx"><i class="fa-solid fa-magnifying-glass"></i><input type="search" placeholder="Search title, method or amount" autocomplete="off"><button type="button" aria-label="Clear"><i class="fa-solid fa-xmark"></i></button></div><div class="bm-sum"><span></span><b></b></div>';
-    var sx = box.firstChild, sum = box.lastChild, inp = sx.querySelector('input'), clr = sx.querySelector('button');
-    var hint = null; try { if (!localStorage.getItem('bm_hint_' + key)) { hint = document.createElement('div'); hint.className = 'bm-hint'; hint.innerHTML = '<i class="fa-solid fa-hand-pointer"></i><span>Press and hold a transaction to delete it.</span><button type="button">OK</button>'; hint.querySelector('button').onclick = function () { try { localStorage.setItem('bm_hint_' + key, '1'); } catch (e) { } hint.remove(); hint = null; }; } } catch (e) { }
-    if (anchor === 'stick') { var st = document.getElementById('bm-stick'); if (!st) return; st.appendChild(sx); st.appendChild(sum); }
-    else { list.parentNode.insertBefore(sx, list); list.parentNode.insertBefore(sum, list); }
-    if (hint) list.parentNode.insertBefore(hint, list);
-    var busy = false, empty = null;
+  function setup(listId, allBtnId, key) {
+    var list = document.getElementById(listId), all = document.getElementById(allBtnId);
+    if (!list || !all || list.dataset.bmx) return; list.dataset.bmx = 1;
+    var row = all.parentNode, host = row.parentNode, empty = null, busy = false;
+    var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'bm-sbtn'; btn.setAttribute('aria-label', 'Search');
+    btn.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i>'; row.appendChild(btn);
+    var ov = document.createElement('div'); ov.className = 'bm-sov';
+    ov.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i><input type="search" placeholder="Search title, method or amount" autocomplete="off"><button type="button" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>';
+    host.appendChild(ov); var inp = ov.querySelector('input');
     function apply() {
       if (busy) return; busy = true;
-      var q = inp.value.trim().toLowerCase(), rows = list.children, shown = 0, net = 0, tot = 0;
+      var q = inp.value.trim().toLowerCase(), n = 0, tot = 0, rows = list.children;
       for (var i = 0; i < rows.length; i++) {
-        var r = rows[i]; if (r.id && /scroll-trigger/.test(r.id)) continue;
-        if (r.classList.contains('bm-empty')) continue;
-        if (r.dataset.txid || r.querySelector('.font-black')) tot++;
-        var t = (r.textContent || '').toLowerCase(), ok = !q || t.indexOf(q) > -1;
-        r.style.display = ok ? '' : 'none';
-        if (ok && (r.dataset.txid || r.classList.contains('bm-tx'))) {
-          shown++; var m = /([+-])\s*₹\s*([\d,]+(?:\.\d+)?)/.exec(r.textContent || '');
-          if (m) net += (m[1] === '-' ? -1 : 1) * parseFloat(m[2].replace(/,/g, ''));
-        }
+        var r = rows[i]; if (r === empty || (r.id && /scroll-trigger/.test(r.id))) continue;
+        tot++; var ok = !q || (r.textContent || '').toLowerCase().indexOf(q) > -1; r.style.display = ok ? '' : 'none'; if (ok) n++;
       }
-      sx.classList.toggle('has', !!q);
-      sum.firstChild.textContent = q ? shown + ' match' + (shown === 1 ? '' : 'es') : shown + ' transaction' + (shown === 1 ? '' : 's');
-      var b = sum.lastChild; b.textContent = shown ? (net < 0 ? '-' : '+') + '₹' + Math.abs(net).toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '';
-      b.className = net < 0 ? 'n' : 'p';
-      if (q && !shown && tot) { if (!empty) { empty = document.createElement('div'); empty.className = 'bm-empty'; } empty.textContent = 'No transaction matches “' + inp.value.trim() + '”'; if (!empty.parentNode) list.appendChild(empty); }
+      if (q && !n && tot) { if (!empty) { empty = document.createElement('div'); empty.className = 'bm-empty'; } empty.textContent = 'No transaction matches \u201c' + inp.value.trim() + '\u201d'; if (!empty.parentNode) list.appendChild(empty); }
       else if (empty && empty.parentNode) empty.remove();
       busy = false;
     }
-    inp.addEventListener('input', apply);
-    clr.onclick = function () { inp.value = ''; apply(); inp.focus(); };
-    new MutationObserver(function () { if (!busy) { mark(); apply(); } }).observe(list, { childList: true });
+    function open() {
+      ov.style.top = row.offsetTop + 'px'; ov.style.left = row.offsetLeft + 'px'; ov.style.width = row.offsetWidth + 'px'; ov.style.height = row.offsetHeight + 'px';
+      ov.classList.add('on'); setTimeout(function () { inp.focus(); }, 260);
+    }
+    function close() { inp.value = ''; apply(); ov.classList.remove('on'); inp.blur(); }
+    btn.onclick = open; ov.querySelector('button').onclick = close; inp.addEventListener('input', apply);
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
+    var hint = null;
+    try { if (!localStorage.getItem('bm_hint_' + key)) { hint = document.createElement('div'); hint.className = 'bm-hint'; hint.innerHTML = '<i class="fa-solid fa-hand-pointer"></i><span>Press and hold a transaction to delete it.</span><button type="button">OK</button>'; hint.querySelector('button').onclick = function () { try { localStorage.setItem('bm_hint_' + key, '1'); } catch (e) { } hint.remove(); }; list.parentNode.insertBefore(hint, list); } } catch (e) { }
     function mark() { if (listId !== 'room-transactions-list') return; Array.prototype.forEach.call(list.children, function (r) { if (r.querySelector && r.querySelector('button[onclick*="deleteRoomTransaction"]')) r.classList.add('bm-tx'); }); }
+    new MutationObserver(function () { if (!busy) { mark(); apply(); } }).observe(list, { childList: true });
     mark(); apply();
   }
-  function init() { setup('budget-transactions-list', 'stick', 'bm'); setup('room-transactions-list', 'list', 'room'); }
+  function init() { setup('budget-transactions-list', 'budget-filter-all', 'bm'); setup('room-transactions-list', 'room-filter-all', 'room'); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
   setTimeout(init, 800);
+})();
+</script>
+<style id="rm-hdr-css">
+/* Budget Room detail = copy of Budget Manager header / card / pinned block */
+/* ===== Budget Manager header v2 (2026-12-01): light green header, balance card inside it, card folds away on scroll ===== */
+#budget-room-detail-view>#rm-hdr{background:linear-gradient(180deg,#e9fbf0,#c8f3da)!important;color:#064e3b;padding-bottom:6px}
+#rm-hdr h2,#rm-hdr h2 i{color:#064e3b}
+#rm-hdr h2{text-transform:uppercase;letter-spacing:.06em}
+#rm-hdr .bm-hdr-row p{color:#047857!important}
+#rm-hdr .bm-hdr-row button{background:rgba(6,78,59,.1)!important;color:#064e3b!important;border:0!important;box-shadow:none!important}
+#rm-hdr .bm-hdr-row button:active{background:rgba(6,78,59,.2)!important}
+/* the fold: height is animated from / to a measured pixel value (works in every WebView); card slides up, shrinks and fades */
+.bm-hdr-card{overflow:hidden;margin-top:14px;transition:height .46s cubic-bezier(.4,0,.2,1),margin-top .46s cubic-bezier(.4,0,.2,1)}
+.bm-hdr-card-in{display:flow-root;transform-origin:50% 0;will-change:transform,opacity;transition:transform .46s cubic-bezier(.4,0,.2,1),opacity .3s ease}
+.bm-hdr-card.bm-hc-off{margin-top:0;pointer-events:none}
+.bm-hdr-card.bm-hc-off .bm-hdr-card-in{transform:translateY(-26px) scale(.94);opacity:0}
+#budget-room-detail-view #rm-hdr .wl-card{margin-bottom:34px!important}
+/* card title = student's name */
+#rm-card-name{flex:1;min-width:0;margin-right:10px;overflow:visible;text-overflow:clip;white-space:nowrap;text-transform:uppercase;line-height:1.2;letter-spacing:.08em!important;overflow-wrap:anywhere}
+#rm-hdr .wl-card h3+button{flex:none}
+/* spare scroll room (set by script) so the list can always be scrolled far enough to fold the card */
+#rm-scroll::after{content:"";display:block;height:var(--bm-pad,0px);flex:none}
+
+/* ---- sticky block: weekly income / expense tiles + All / Income / Expense switcher stay under the header ---- */
+#rm-scroll{padding-top:0!important}
+.bm-stick{position:sticky;top:0;z-index:5;margin:0 -16px 6px;padding:14px 16px 10px;background:#f8fafc;transition:box-shadow .3s ease}
+@media(min-width:640px){.bm-stick{margin:0 -20px 6px;padding:16px 20px 10px}}
+.bm-stick .bm-ie{margin-bottom:12px}
+.bm-stick>div:last-child{margin-bottom:0!important}
+.bm-stick.on{box-shadow:0 10px 12px -10px rgba(15,23,42,.22)}
+#budget-transactions-list{padding-top:2px;padding-bottom:4px}
+/* ---- header takes the card's dark green when the card is folded away ---- */
+#rm-hdr>*{position:relative;z-index:1}
+#rm-hdr::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .46s ease;
+ background:radial-gradient(120% 140% at 100% 0%,rgba(52,211,153,.45),transparent 55%),linear-gradient(135deg,#064e3b,#065f46 60%,#047857)}
+#rm-hdr.bm-dark::before{opacity:1}
+#rm-hdr h2,#rm-hdr h2 i,#rm-hdr .bm-hdr-row p,#rm-hdr .bm-hdr-row button{transition:color .4s ease,background-color .4s ease}
+#rm-hdr.bm-dark h2,#rm-hdr.bm-dark h2 i{color:#fff}
+#rm-hdr.bm-dark .bm-hdr-row p{color:#a7f3d0!important}
+#rm-hdr.bm-dark .bm-hdr-row button{background:rgba(255,255,255,.18)!important;color:#fff!important}
+#rm-hdr.bm-dark .bm-hdr-row button:active{background:rgba(255,255,255,.3)!important}
+
+/* ---- responsive + smooth (all phones, tablets, landscape) ---- */
+#rm-hdr .bm-hdr-row{gap:clamp(8px,2.6vw,16px)}
+#rm-hdr .bm-hdr-row button{width:clamp(32px,9.6vw,42px)!important;height:clamp(32px,9.6vw,42px)!important;flex:none}
+#rm-hdr .bm-hdr-row button i{font-size:clamp(12px,3.6vw,16px)}
+#rm-hdr h2{font-size:var(--bm-t,clamp(14px,5.4vw,24px))!important;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:clip;gap:.4em}
+#rm-hdr h2 i{font-size:.9em;flex:none}
+#rm-hdr{padding-left:clamp(12px,4vw,24px)!important;padding-right:clamp(12px,4vw,24px)!important;contain:layout style}
+#budget-room-detail-view #room-balance{font-size:clamp(26px,8.6vw,38px)!important}
+#rm-hdr .wl-card h3{font-size:var(--bm-nm,clamp(11px,3.4vw,14px))!important}
+#rm-hdr .wl-card .inline-flex .flex{padding-left:clamp(8px,3vw,16px);padding-right:clamp(8px,3vw,16px)}
+#rm-hdr .wl-card .inline-flex span{font-size:clamp(12px,3.7vw,16px)}
+/* smoother: own compositing layers, no repaint of the page behind while the card folds */
+.bm-hdr-card{contain:layout paint;will-change:height}
+.bm-hdr-card-in{backface-visibility:hidden;transform:translateZ(0)}
+.bm-hdr-card.bm-hc-off .bm-hdr-card-in{transform:translate3d(0,-26px,0) scale(.94)}
+#rm-hdr::before{will-change:opacity}
+.bm-stick{will-change:box-shadow;transform:translateZ(0)}
+#rm-scroll{overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch}
+/* short landscape phones: smaller header so the list keeps room */
+@media(orientation:landscape) and (max-height:520px){
+  #budget-room-detail-view>#rm-hdr{padding-top:max(10px,env(safe-area-inset-top))!important;padding-bottom:4px!important}
+  .bm-hdr-card{margin-top:8px}
+  #rm-hdr .wl-card>.relative{padding:12px 16px!important}
+  #rm-hdr .wl-card .flex.mb-4,#rm-hdr .wl-card .flex.mb-5{margin-bottom:8px!important}
+  #budget-room-detail-view #room-balance{font-size:26px!important}
+  #budget-room-detail-view #rm-hdr .wl-card{margin-bottom:26px!important}
+}
+/* very small phones */
+@media(max-width:340px){#rm-hdr h2{letter-spacing:.02em}.bm-stick{padding-left:12px;padding-right:12px;margin-left:-12px;margin-right:-12px}}
+@media(prefers-reduced-motion:reduce){.bm-hdr-card,.bm-hdr-card-in{transition:none}}
+#budget-room-detail-view .wl-card{margin-bottom:30px!important}
+#rm-hdr .bm-hdr-row p{font-size:10px}
+#budget-room-detail-view #room-btn-reset,#budget-room-detail-view #room-btn-end{background:rgba(6,78,59,.1)!important;color:#064e3b!important}
+#rm-hdr.bm-dark #room-btn-reset,#rm-hdr.bm-dark #room-btn-end{background:rgba(255,255,255,.18)!important;color:#fff!important}
+#rm-hdr #rm-card-name{font-size:var(--bm-nm,14px)!important}
+#rm-hdr #rm-card-name{white-space:nowrap!important;overflow:hidden!important;overflow-wrap:normal!important;text-overflow:clip!important;letter-spacing:.06em!important;margin-right:8px}
+#rm-hdr .wl-card h3+div{gap:4px!important}
+#rm-hdr .wl-card h3+div button{padding:6px 10px!important;min-width:0}
+@media(max-width:380px){#rm-hdr .wl-card h3+div button{padding:6px 8px!important}#rm-hdr .wl-card .relative.z-10{padding:16px!important}}
+/* Budget Room: no "Shared ..." subtext under the title (the element stays so the script can still write to it) */
+#room-subtitle,#budget-room-view>div:first-child p{display:none!important}
+</style>
+<script id="rm-hdr-js">
+/* Budget Manager: the first swipe up folds the balance card away (smooth), the next swipe scrolls the list; pull down at the top to bring the card back.
+   Also puts the student's name on the card. */
+(function () {
+  var sc = document.getElementById('rm-scroll'), box = document.getElementById('rm-hdr-card');
+  if (!sc || !box) return;
+  var inner = box.firstElementChild, nm = document.getElementById('rm-card-name');
+  var hdr = document.getElementById('rm-hdr'), stick = document.getElementById('rm-stick');
+  function paint(on) { if (hdr) hdr.classList.toggle('bm-dark', on); }
+  function shade() { if (stick) stick.classList.toggle('on', sc.scrollTop > 2); }
+  var hid = false, lock = 0, tShow = 0, tPad = 0;
+
+  function setName() {
+    if (!nm) return;
+    var n = '', src = document.getElementById('student-name-display');
+    if (src) n = (src.textContent || '').trim();
+    if (!n || n === 'Student') { try { n = (localStorage.getItem('exama_name') || '').trim(); } catch (e) { n = ''; } }
+    /* room card keeps its own title */
+    fitName();
+  }
+
+  /* full name always: shrink one line down to 9px, and if it still does not fit let it wrap onto a second line */
+  function fitName() {
+    if (!nm || !nm.clientWidth) return;
+    var f = (window.innerWidth >= 640) ? 15 : 14;
+    nm.style.whiteSpace = 'nowrap'; nm.style.setProperty('--bm-nm', f + 'px');
+    while (f > 9 && nm.scrollWidth > nm.clientWidth + 0.5) { f -= 0.5; nm.style.setProperty('--bm-nm', f + 'px'); }
+    nm.style.whiteSpace = 'nowrap';   /* ROOM BALANCE always stays on one line */
+  }
+
+  function pad() { if (sc.style.getPropertyValue('--bm-pad')) sc.style.removeProperty('--bm-pad'); }
+
+  function hide() {
+    hid = true; clearTimeout(tShow); paint(true);
+    box.style.height = inner.offsetHeight + 'px';
+    void box.offsetHeight;                                   /* commit the start height so the transition runs */
+    box.classList.add('bm-hc-off');
+    box.style.height = '0px';
+    lock = Date.now() + 520;
+  }
+  function show() {
+    hid = false; paint(false);
+    box.classList.remove('bm-hc-off');
+    box.style.height = inner.offsetHeight + 'px';
+    clearTimeout(tShow);
+    tShow = setTimeout(function () { if (!hid) box.style.height = ''; pad(); }, 500);
+    lock = Date.now() + 520;
+  }
+
+  function upd() {
+    if (Date.now() < lock) return;
+    var y = sc.scrollTop;
+    if (!hid && y > 24) hide();
+  }
+
+  /* title: biggest font size (up to 22px phones / 26px tablets, down to 11px) that fits on one line */
+  var h2 = document.querySelector('#rm-hdr h2'), fitQ = 0;
+  function fit() {
+    if (!h2 || !h2.clientWidth) return;
+    var f = (window.innerWidth >= 640) ? 26 : 22;
+    h2.style.setProperty('--bm-t', f + 'px');
+    while (f > 11 && h2.scrollWidth > h2.clientWidth + 0.5) { f -= 0.5; h2.style.setProperty('--bm-t', f + 'px'); }
+  }
+  function fitSoon() { cancelAnimationFrame(fitQ); fitQ = requestAnimationFrame(fit); }
+  window.addEventListener('resize', fitSoon);
+  window.addEventListener('resize', function () { fitName(); });
+  window.addEventListener('orientationchange', function () { setTimeout(fitSoon, 250); });
+  try { if (h2 && h2.parentNode) new ResizeObserver(fitSoon).observe(h2.parentNode); } catch (e) { }
+  try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitSoon); } catch (e) { }
+  setTimeout(fitSoon, 200); setTimeout(fitSoon, 1200);
+
+  /* FIRST swipe / wheel turn at the top only folds the card (the list stays put); the NEXT one scrolls the list.
+     Pulling down again at the very top brings the card back. */
+  var ty = 0, tx = 0, used = false;
+  window.addEventListener('touchstart', function (e) { if (!sc.contains(e.target)) return; var t = e.touches[0]; ty = t.clientY; tx = t.clientX; used = false; }, { passive: true, capture: true });
+  /* registered on window in the CAPTURE phase so it runs before the control panel's pull-down handler:
+     when this gesture is used to fold / bring back the card, the control panel must NOT also open. */
+  window.addEventListener('touchmove', function (e) {
+    if (!sc.contains(e.target)) return;
+    var cancel = function () { if (e.cancelable) e.preventDefault(); e.stopPropagation(); };
+    if (used) { cancel(); return; }
+    var t = e.touches[0], dy = t.clientY - ty, dx = t.clientX - tx;
+    if (Math.abs(dy) < 6 || Math.abs(dx) > Math.abs(dy)) return;          /* wait for a clear vertical move */
+    var busy = Date.now() < lock;
+    if (!hid && sc.scrollTop <= 1 && dy < 0) { cancel(); used = true; if (!busy) hide(); }
+    else if (hid && sc.scrollTop <= 1 && dy > 0) { cancel(); used = true; if (!busy) show(); }
+    else if (busy) cancel();
+  }, { passive: false, capture: true });
+  sc.addEventListener('wheel', function (e) {
+    if (Math.abs(e.deltaY) < 1) return;
+    var busy = Date.now() < lock + 200;                                    /* swallow the tail of a trackpad flick */
+    if (!hid && sc.scrollTop <= 1 && e.deltaY > 0) { e.preventDefault(); if (Date.now() >= lock) hide(); }
+    else if (hid && sc.scrollTop <= 1 && e.deltaY < 0) { e.preventDefault(); if (Date.now() >= lock) show(); }
+    else if (busy) e.preventDefault();
+  }, { passive: false });
+
+  var tick = 0;
+  sc.addEventListener('scroll', function () { if (tick) return; tick = requestAnimationFrame(function () { tick = 0; shade(); upd(); }); }, { passive: true });
+  window.addEventListener('resize', function () { setName(); pad(); });
+  window.addEventListener('hashchange', function () { setName(); setTimeout(pad, 120); });
+  try { new ResizeObserver(function () { setName(); pad(); }).observe(sc); } catch (e) { }
+  try { new MutationObserver(function () { pad(); }).observe(document.getElementById('room-transactions-list') || sc, { childList: true, subtree: true }); } catch (e) { }
+  try { var src = document.getElementById('student-name-display'); if (src) new MutationObserver(setName).observe(src, { childList: true, characterData: true, subtree: true }); } catch (e) { }
+  setName(); setTimeout(pad, 300); setTimeout(function () { setName(); pad(); }, 1500);
+})();
+</script>
+<script id="rm-plus-js">
+/* Budget Room only: "Who spent what" sheet (scale icon on the room card), from all transactions of the open room. */
+(function () {
+  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function inr(n) { return '\u20b9' + Math.round(n).toLocaleString('en-IN'); }
+  window.openRoomSplit = function () {
+    var tx = window.__roomTxs || [], m = {}, spent = 0;
+    tx.forEach(function (t) {
+      if (t.type !== 'income' && t.type !== 'expense') return;
+      var k = t.by || t.byName || '?', o = m[k] || (m[k] = { n: t.byName || k, i: 0, e: 0 }), a = parseFloat(t.amount) || 0;
+      if (t.type === 'income') o.i += a; else { o.e += a; spent += a; }
+    });
+    var rows = Object.keys(m).map(function (k) { return m[k]; }).sort(function (a, b) { return b.e - a.e; });
+    var el = document.getElementById('rm-split');
+    if (!el) { el = document.createElement('div'); el.id = 'rm-split'; el.onclick = function (e) { if (e.target === el) el.classList.remove('on'); }; document.body.appendChild(el); }
+    var h = '<div class="sh"><div class="hd"><b>Who spent what</b><button type="button" aria-label="Close" onclick="document.getElementById(\'rm-split\').classList.remove(\'on\')"><i class="fa-solid fa-xmark"></i></button></div>';
+    if (!rows.length) h += '<div class="no">No transactions in this room yet.</div>';
+    else {
+      h += '<div class="tp">Total spent by the room<b>' + inr(spent) + '</b>' + (spent && rows[0].e ? '<span style="opacity:.8;font-size:11px">Top spender: ' + esc(rows[0].n) + ' (' + Math.round(rows[0].e / spent * 100) + '%)</span>' : '') + '</div>';
+      rows.forEach(function (r) {
+        var pc = spent ? Math.round(r.e / spent * 100) : 0;
+        h += '<div class="mr"><div class="t"><span>' + esc(r.n) + '</span><em>-' + inr(r.e) + '</em></div><div class="s"><span>Added <i>+' + inr(r.i) + '</i></span><span>' + pc + '% of spending</span></div><div class="bar"><span style="width:' + pc + '%"></span></div></div>';
+      });
+    }
+    el.innerHTML = h + '</div>'; el.classList.add('on');
+  };
 })();
 </script>
 <!-- ===== ex-kbd (2026-11-30, v2): EXAMA KEYBOARD, a Google-style (Gboard look) keyboard drawn INSIDE the page =====
