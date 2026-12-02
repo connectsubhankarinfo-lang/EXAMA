@@ -14,6 +14,8 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-02 (f): TELEGRAM LECTURES PLAYER v2: the video now PLAYS WHILE IT DOWNLOADS (MediaSource + mp4box.js from jsDelivr, GramJS iterDownload in 512 KB chunks, about 60 s buffered ahead, seeking to a part not yet downloaded restarts the download from there). If streaming is not possible (no MediaSource, codec not supported, moov atom at the end of the file, library not loaded) it automatically falls back to the old download-then-play. Existing lectures untouched.
+Change 2026-12-02 (e): TELEGRAM LECTURES: students can NO LONGER rename channels (pen and rename sheet removed; localStorage exama_tg_lbl_<mobile> is no longer used). The admin gives each channel its name when adding it (asked once, prefilled with the Telegram name) and can change it later with the pen in the admin screen. Students see only that name.
 Change 2026-12-02 (d): TELEGRAM LECTURES POLISH: clearer error messages (offline, expired Telegram login, lost channel access, missing video); an expired or revoked Telegram session is wiped and the student is asked to log in again; thumbnail blob URLs are freed when leaving a channel; screen stays awake while a Telegram lecture plays (guarded, optional). No change to YouTube / Drive lectures.
 Change 2026-12-02 (c): TELEGRAM LECTURES ADMIN SCREEN (admins only, inside tg-lectures-view): add a channel by @username / t.me link or pick from the admin's own Telegram chats, set official label, order, show/hide, remove. Writes Firestore tg_channels (docId from ref; fields ref, title, label, order, enabled). Once tg_channels has at least one document the RBE_S fallback is no longer used. Private channels are stored by numeric id; students resolve them from their own joined chats. Needs Firestore rules: students read, admins write tg_channels. New ids: #tg-btn-admin, window.tgAdmin.
 Change 2026-12-02 (b): TELEGRAM LECTURES (new, separate section inside Lecture Hub). A student logs in with their OWN Telegram account (GramJS / MTProto in the page) and sees only approved channels they have joined (Firestore tg_channels: ref / channelId, title, label, order, enabled; until it has documents the fallback list is RBE_S), video posts only, in Lecture Hub style. New hash views #tg-lectures (view tg-lectures-view) and #tg-watch (view tg-watch-view, its own video.js player). New: header button in #video-hub-view (#btn-tg-lectures), the two views, style tg-css, script tg-lectures-js, an import map (first block in <head>) that gives the esm.sh GramJS bundle a working crypto helper (sha / random / pbkdf2 in plain JS), and :is(...) copies of the #video-hub-view / #video-watch-view style rules so the new views look identical. NOT changed: parseVideoLink, submitVideo, submitEditVideo, the Publish All Videos form, the Firebase videos collection, videosDB, playVideo, renderVideoFeed, the lecture progress and the offline download engine. localStorage keys: exama_tg_sess_<mobile> (Telegram login, this device only, never in Firebase or logs), exama_tg_lbl_<mobile> (channel labels), exama_tg_prog_<mobile> (watched / resume). Protected channels (noforwards) are watch-only: no download, share or forward. NOTE rule 5: TG_API (api_id / api_hash from my.telegram.org) sits in script tg-lectures-js and is visible to anyone who opens the file; the owner accepted this. Firestore rules must allow students to read tg_channels.
@@ -7789,6 +7791,7 @@ html.is-tablet #feature-doc-view .gd-hero{padding-top:calc(max(2.25rem,env(safe-
                         <div class="vx-crumb"><span id="tgw-ch">Channel</span></div>
                         <h2 id="tgw-title" class="vx-title">Lecture</h2>
                         <p id="tgw-note" class="tg-note"></p>
+                        <p id="tgw-dl" class="tg-note" style="color:#64748b"></p>
                     </div>
                 </div>
             </div>
@@ -51784,8 +51787,7 @@ async function approved() {
   } catch (e) { }
   return TG_FALLBACK;
 }
-const labels = () => jget(key('lbl'), {});
-const chLabel = ch => labels()[ch.id] || ch.official || ch.title;
+const chLabel = ch => ch.official || ch.title;   /* the name is set by the admin only */
 async function loadChannels() {
   say('<b style="color:#0f172a">Loading channels...</b>');
   const out = []; let dmap = null;
@@ -51803,12 +51805,6 @@ async function loadChannels() {
   }
   T.chans = out; T.ch = null; renderGrid();
 }
-async function rename(ch) {
-  const v = await ask({ title: 'Rename channel', text: 'Only you see this name. Leave empty to reset. Original: ' + ch.title, value: labels()[ch.id] || '', max: 40, ok: 'Save' });
-  if (v == null) return;
-  const L = labels(), t = v.trim().slice(0, 40); if (t) L[ch.id] = t; else delete L[ch.id];
-  jset(key('lbl'), L); renderGrid();
-}
 function renderGrid() {
   freeThumbs(); T.items = []; C().onclick = null; T.ch = null; T.adm = false; T.tok++; head('Telegram Lectures', 'Select a Channel');
   if (!hasSess() || !T.client) {
@@ -51816,10 +51812,9 @@ function renderGrid() {
     $('tg-login').onclick = doLogin; return;
   }
   if (!T.chans.length) { say('No lecture channels found.<br>Join the channel in Telegram first, then open this page again.'); return; }
-  C().innerHTML = '<div class="vx-grid">' + T.chans.map((c, i) => `<div class="vx-card tg-card" data-i="${i}"><button class="tg-pen" data-p="${i}" aria-label="Rename"><i class="fa-solid fa-pen"></i></button>
-    <div class="vx-ic bg-red-50 text-red-500"><i class="fa-brands fa-telegram"></i></div><h3>${esc(chLabel(c))}</h3>${chLabel(c) !== c.title ? `<span class="tg-orig">${esc(c.title)}</span>` : ''}
+  C().innerHTML = '<div class="vx-grid">' + T.chans.map((c, i) => `<div class="vx-card tg-card" data-i="${i}"><div class="vx-ic bg-red-50 text-red-500"><i class="fa-brands fa-telegram"></i></div><h3>${esc(chLabel(c))}</h3>
     <span class="vx-meta">${c.total} videos${c.noforwards ? '<span class="tg-tag lock">Watch only</span>' : ''}</span></div>`).join('') + '</div>';
-  C().querySelectorAll('.tg-card').forEach(el => el.onclick = e => { const c = T.chans[+el.dataset.i]; if (e.target.closest('.tg-pen')) { e.stopPropagation(); rename(c); } else openChannel(c); });
+  C().querySelectorAll('.tg-card').forEach(el => el.onclick = () => openChannel(T.chans[+el.dataset.i]));
 }
 
 /* ---------- video list ---------- */
@@ -51874,43 +51869,142 @@ function drawRows(rows) {
 }
 function redrawRows() { if (!T.ch || !$('tg-lst')) return; const all = T.items.slice(); $('tg-lst').innerHTML = ''; drawRows(all); }
 
-/* ---------- player: download in chunks with a progress bar, then play in the hub's video.js ---------- */
+/* ---------- player v2: plays while it downloads (MediaSource + mp4box, like Telegram). If that is not possible it downloads fully, then plays. ---------- */
+const MP4BOX_URLS = ['https://cdn.jsdelivr.net/npm/mp4box@0.5.2/dist/mp4box.all.min.js', 'https://cdn.jsdelivr.net/npm/mp4box@0.5.3/dist/mp4box.all.min.js'];
+async function loadMp4Box() {
+  if (W.MP4Box) return W.MP4Box;
+  for (const u of MP4BOX_URLS) {
+    try { await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = u; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc); }); if (W.MP4Box) return W.MP4Box; } catch (e) { }
+  }
+  throw new Error('mp4box library not available');
+}
+const inBuf = (v, t) => { const b = v.buffered; for (let i = 0; i < b.length; i++) if (t >= b.start(i) - 0.05 && t <= b.end(i)) return true; return false; };
+const aheadSec = v => { const b = v.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) <= v.currentTime + 0.3 && b.end(i) >= v.currentTime) return b.end(i) - v.currentTime; return 0; };
+const dropOverlay = () => { const o = $('tg-player-container').querySelector('.tg-dl'); if (o) o.remove(); };
+const OVERLAY = '<div class="tg-dl"><div id="tg-pt">Preparing video...</div><div class="tg-bar"><i id="tg-pb"></i></div><div id="tg-pp">0%</div></div>';
+
+function makePlayer(it, src, type, resumeHere) {   /* the hub's video.js, same options as the lecture player */
+  const ch = T.ch, box = $('tg-player-container'), old = box.querySelector('.video-js'); if (old) old.remove();
+  box.insertAdjacentHTML('afterbegin', '<video id="tg-vjs" class="video-js vjs-default-skin w-full h-full absolute inset-0" controls preload="auto" playsinline></video>');
+  const pl = videojs('tg-vjs', { autoplay: true, fluid: false, responsive: true, playbackRates: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], userActions: { hotkeys: true },
+    controlBar: { playToggle: true, volumePanel: { inline: false }, currentTimeDisplay: true, timeDivider: true, durationDisplay: true, progressControl: true, playbackRateMenuButton: true, pictureInPictureToggle: !ch.noforwards, fullscreenToggle: true },
+    sources: [{ type, src }] });
+  const k = ch.id + '_' + it.id; let lastSave = 0;
+  pl.ready(function () { const el = pl.tech_ && pl.tech_.el_; if (el && ch.noforwards) { el.setAttribute('controlsList', 'nodownload noremoteplayback'); el.disablePictureInPicture = true; el.oncontextmenu = () => false; } });
+  if (resumeHere) pl.on('loadedmetadata', () => { const t = (prog()[k] || {}).t || 0, d = pl.duration(); if (t > 5 && d && t < d - 5) pl.currentTime(t); });
+  pl.on('timeupdate', () => { const n = Date.now(), d = pl.duration(); if (n - lastSave < 3000 || !d) return; lastSave = n; const P = prog(), o = P[k] || {}; o.t = pl.currentTime(); if (o.t / d >= .9) o.w = 1; P[k] = o; jset(key('prog'), P); });
+  pl.on('ended', () => { const P = prog(); P[k] = { t: 0, w: 1 }; jset(key('prog'), P); });
+  return pl;
+}
+
+async function streamPlay(it, cb) {   /* resolves when the first frame is ready; throws if streaming cannot work (the caller then falls back) */
+  const P = T.play, ch = T.ch, sleep = ms => new Promise(r => setTimeout(r, ms));
+  if (!(W.MediaSource && MediaSource.isTypeSupported) || !/mp4|quicktime/i.test(it.mime || 'video/mp4')) throw new Error('streaming not supported here');
+  const MP4 = await loadMp4Box(), bi = T.lib.helpers && T.lib.helpers.returnBigInt;
+  if (!bi || !T.client.iterDownload) throw new Error('streaming not available in this library');
+  const doc = it.msg.media.document, ms = new MediaSource(), mp4 = MP4.createFile(), sbs = {}, q = {};
+  let info = null, gen = 0, dead = false, settled = false, onOk, onBad, got = 0;
+  const first = new Promise((a, b) => { onOk = a; onBad = b; });
+  const bad = e => { if (dead) return; if (!settled) { settled = true; onBad(e); } else { const d = $('tgw-dl'); if (d) d.textContent = friendly(e); } };
+  P.stop = () => { dead = true; gen++; };
+  P.url = URL.createObjectURL(ms);
+  const pl = P.pl = makePlayer(it, P.url, 'video/mp4', false);
+  await new Promise(r => pl.ready(r));
+  const v = pl.tech_ && pl.tech_.el_; if (!v) throw new Error('no video element');
+  await new Promise((a, b) => { if (ms.readyState === 'open') return a(); ms.addEventListener('sourceopen', a, { once: true }); setTimeout(() => b(new Error('media source did not open')), 8000); });
+  const resumeT = ((prog()[ch.id + '_' + it.id] || {}).t) || 0;
+  const trim = () => { for (const id in sbs) { const sb = sbs[id]; if (!sb.updating && v.currentTime > 40) { try { sb.remove(0, v.currentTime - 30); } catch (e) { } } } };
+  const pump = id => {
+    const sb = sbs[id]; if (!sb || sb.updating || !q[id].length || ms.readyState === 'closed') return;
+    try { sb.appendBuffer(q[id][0]); q[id].shift(); } catch (e) { if (e && e.name === 'QuotaExceededError') trim(); else bad(e); }
+  };
+  mp4.onError = bad;
+  mp4.onReady = i => {
+    try {
+      info = i; const dur = i.duration ? i.duration / i.timescale : it.dur; if (dur) ms.duration = dur;
+      for (const tr of i.tracks) {
+        if (!tr.video && !tr.audio) continue;
+        const mime = (tr.video ? 'video' : 'audio') + '/mp4; codecs="' + tr.codec + '"';
+        if (!MediaSource.isTypeSupported(mime)) throw new Error('This phone cannot play the codec ' + tr.codec);
+        const sb = ms.addSourceBuffer(mime); sbs[tr.id] = sb; q[tr.id] = []; sb.addEventListener('updateend', () => pump(tr.id));
+        mp4.setSegmentOptions(tr.id, tr.id, { nbSamples: 100 });
+      }
+      mp4.initializeSegmentation().forEach(x => q[x.id].push(x.buffer));
+      mp4.start(); Object.keys(sbs).forEach(pump);
+      if (resumeT > 5 && dur && resumeT < dur - 5) v.currentTime = resumeT;   /* the 'seeking' handler below fetches from there */
+    } catch (e) { bad(e); }
+  };
+  mp4.onSegment = (id, user, buf, n) => { q[id].push(buf); pump(id); try { mp4.releaseUsedSamples(id, n); } catch (e) { } };
+  async function run(from, my) {   /* download in order, a little ahead of the playhead (never the whole file in memory) */
+    let off = from;
+    try {
+      for await (const chunk of T.client.iterDownload({ file: doc, offset: bi(off), requestSize: 524288 })) {
+        if (my !== gen) return;
+        const ab = chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength); ab.fileStart = off; off += ab.byteLength; got = Math.max(got, off);
+        mp4.appendBuffer(ab); cb(got, it.size);
+        if (!info && off > 24 * 1048576) throw new Error('This video cannot be streamed (needs full download)');
+        while (my === gen && info && (aheadSec(v) > 60 || Object.values(q).some(x => x.length > 30))) await sleep(500);
+        if (my !== gen) return;
+      }
+      if (my !== gen) return;
+      mp4.flush();
+      while (my === gen && (Object.values(q).some(x => x.length) || Object.values(sbs).some(s => s.updating))) await sleep(250);
+      if (my === gen && ms.readyState === 'open') { try { ms.endOfStream(); } catch (e) { } }
+    } catch (e) { if (my === gen) bad(e); }
+  }
+  async function restart(t) {   /* user jumped to a part that is not downloaded yet: continue from there */
+    const my = ++gen; mp4.stop(); const r = mp4.seek(t, true);
+    for (const id in sbs) { q[id].length = 0; const sb = sbs[id]; while (sb.updating) await new Promise(res => sb.addEventListener('updateend', res, { once: true })); try { sb.remove(0, ms.duration || 1e9); } catch (e) { } while (sb.updating) await new Promise(res => sb.addEventListener('updateend', res, { once: true })); }
+    if (my !== gen) return; mp4.start(); run(Math.floor(r.offset / 524288) * 524288, my);
+  }
+  v.addEventListener('seeking', () => { if (info && !inBuf(v, v.currentTime)) restart(v.currentTime); });
+  v.addEventListener('loadeddata', () => { if (!settled) { settled = true; onOk(); } dropOverlay(); });
+  const clear = () => clearTimeout(timer), timer = setTimeout(() => bad(new Error('Streaming did not start')), 45000); first.then(clear, clear);
+  run(0, ++gen);
+  await first;
+}
+function cleanupStream() {
+  const p = T.play; if (!p) return;
+  try { if (p.stop) p.stop(); } catch (e) { } p.stop = null;
+  try { if (p.pl) p.pl.dispose(); } catch (e) { } p.pl = null;
+  if (p.url) { try { URL.revokeObjectURL(p.url); } catch (e) { } p.url = ''; }
+}
 async function play(it) {
   const ch = T.ch;
-  if (it.size > 500 * 1048576 && !(await W.showCustomConfirm('Large video', 'This video is ' + fmtSize(it.size) + '. It must download fully before it plays. Continue?', 'Continue', 'Cancel', 'warning'))) return;
   disposePlayer();
-  const cb = (r, t) => { const p = Number(t) ? Math.min(100, Number(r) / Number(t) * 100) : 0, b = $('tg-pb'); if (b) { b.style.width = p + '%'; $('tg-pp').textContent = Math.round(p) + '%'; } };
+  const cb = (r, t) => { const p = Number(t) ? Math.min(100, Number(r) / Number(t) * 100) : 0, b = $('tg-pb'); if (b) { b.style.width = p + '%'; $('tg-pp').textContent = Math.round(p) + '%'; } const d = $('tgw-dl'); if (d) d.textContent = p < 100 ? 'Downloaded ' + Math.round(p) + '%' : ''; };
   cb.isCanceled = false; T.play = { cb, url: '', pl: null }; W.__tgPlaying = true;
-  $('tgw-title').textContent = it.title; $('tgw-ch').textContent = chLabel(ch);
+  $('tgw-title').textContent = it.title; $('tgw-ch').textContent = chLabel(ch); $('tgw-dl').textContent = '';
   $('tgw-note').textContent = ch.noforwards ? 'Watch only: this channel does not allow saving or sharing.' : '';
-  $('tg-player-container').innerHTML = '<div class="tg-dl"><div>Downloading video...</div><div class="tg-bar"><i id="tg-pb"></i></div><div id="tg-pp">0%</div></div>';
+  $('tg-player-container').innerHTML = OVERLAY;
   location.hash = 'tg-watch';
   try {
-    const buf = await T.client.downloadMedia(it.msg, { progressCallback: cb });
-    if (cb.isCanceled || !buf) return;
-    T.play.url = URL.createObjectURL(new Blob([buf], { type: it.mime || 'video/mp4' }));
-    if (W.__exLib) { try { await W.__exLib('videojs'); } catch (e) { } }
+    let ok = false, why = '';
+    try { await streamPlay(it, cb); ok = true; } catch (e) { cleanupStream(); why = friendly(e); }   /* streaming failed: use download-then-play */
     if (cb.isCanceled) return;
-    $('tg-player-container').innerHTML = '<video id="tg-vjs" class="video-js vjs-default-skin w-full h-full absolute inset-0" controls preload="auto" playsinline></video>';
-    const pl = T.play.pl = videojs('tg-vjs', { autoplay: true, fluid: false, responsive: true, playbackRates: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], userActions: { hotkeys: true },
-      controlBar: { playToggle: true, volumePanel: { inline: false }, currentTimeDisplay: true, timeDivider: true, durationDisplay: true, progressControl: true, playbackRateMenuButton: true, pictureInPictureToggle: !ch.noforwards, fullscreenToggle: true },
-      sources: [{ type: it.mime || 'video/mp4', src: T.play.url }] });
+    if (!ok) {
+      if (it.size > 500 * 1048576 && !(await W.showCustomConfirm('Large video', 'This video is ' + fmtSize(it.size) + '. It must download fully before it plays. Continue?', 'Continue', 'Cancel', 'warning'))) { W.tgCloseWatch(); return; }
+      $('tg-player-container').innerHTML = OVERLAY; $('tg-pt').textContent = 'Downloading video...' + (why ? ' (streaming off: ' + why.slice(0, 70) + ')' : ''); cb(0, 1);
+      const buf = await T.client.downloadMedia(it.msg, { progressCallback: cb });
+      if (cb.isCanceled || !buf) return;
+      T.play.url = URL.createObjectURL(new Blob([buf], { type: it.mime || 'video/mp4' }));
+      if (W.__exLib) { try { await W.__exLib('videojs'); } catch (e) { } }
+      if (cb.isCanceled) return;
+      T.play.pl = makePlayer(it, T.play.url, it.mime || 'video/mp4', true); dropOverlay();
+    }
     try { if (navigator.wakeLock && T.play) T.play.wl = await navigator.wakeLock.request('screen'); } catch (e) { }
-    const k = ch.id + '_' + it.id; let lastSave = 0;
-    pl.ready(function () { const el = pl.tech_ && pl.tech_.el_; if (el && ch.noforwards) { el.setAttribute('controlsList', 'nodownload noremoteplayback'); el.disablePictureInPicture = true; el.oncontextmenu = () => false; } });
-    pl.on('loadedmetadata', () => { const t = (prog()[k] || {}).t || 0, d = pl.duration(); if (t > 5 && d && t < d - 5) pl.currentTime(t); });
-    pl.on('timeupdate', () => { const n = Date.now(), d = pl.duration(); if (n - lastSave < 3000 || !d) return; lastSave = n; const P = prog(), o = P[k] || {}; o.t = pl.currentTime(); if (o.t / d >= .9) o.w = 1; P[k] = o; jset(key('prog'), P); });
-    pl.on('ended', () => { const P = prog(); P[k] = { t: 0, w: 1 }; jset(key('prog'), P); });
   } catch (e) { checkDead(e); if (!cb.isCanceled) $('tg-player-container').innerHTML = '<div class="tg-dl">Could not load this video.<br>' + esc(friendly(e)) + '</div>'; }
 }
 function disposePlayer() {
   const p = T.play; T.play = null; W.__tgPlaying = false; if (!p) return;
   p.cb.isCanceled = true;
+  try { if (p.stop) p.stop(); } catch (e) { }
   try { if (p.wl) p.wl.release(); } catch (e) { }
   try { if (p.pl) p.pl.dispose(); } catch (e) { }
   if (p.url) URL.revokeObjectURL(p.url);   /* free memory */
   const b = $('tg-player-container'); if (b) b.innerHTML = '';
 }
+
 W.tgCloseWatch = function () { W.safeBack ? W.safeBack() : history.back(); };
 window.addEventListener('hashchange', () => { if (location.hash !== '#tg-watch' && T.play) { disposePlayer(); redrawRows(); } });
 
@@ -51925,8 +52019,9 @@ async function admSave(id, data) { const { F, db, name } = await fsx(); await F.
 async function admDel(id) { const { F, db, name } = await fsx(); await F.deleteDoc(F.doc(db, name, id)); }
 const admErr = e => W.showCustomAlert('Could not save', String((e && e.message) || e).slice(0, 160) + ' (Check that your Firestore rules allow admins to write tg_channels.)', 'error');
 const needLogin = () => (!T.client || !hasSess()) && (W.showCustomAlert('Log in first', 'Log in with Telegram first (go back to the channel screen and tap the login button), then add channels.', 'info'), true);
-async function admAddNow(ref, title) {
-  try { const L = await admList(); await admSave(chDocId(ref), { ref: String(ref), title: title || String(ref), label: '', order: L.length, enabled: true }); } catch (e) { admErr(e); }
+const admName = t => ask({ title: 'Channel name', text: 'Students will see this name. You can change it later.', value: String(t || '').slice(0, 40), max: 40, ok: 'Add' });
+async function admAddNow(ref, title, label) {
+  try { const L = await admList(); await admSave(chDocId(ref), { ref: String(ref), title: title || String(ref), label: String(label || '').trim().slice(0, 40), order: L.length, enabled: true }); } catch (e) { admErr(e); }
   renderAdmin();
 }
 async function renderAdmin() {
@@ -51934,14 +52029,14 @@ async function renderAdmin() {
   let L = []; try { L = await admList(); } catch (e) { admErr(e); }
   C().innerHTML = '<div class="tg-tools"><button id="tg-a-link">Add by @username / link</button><button id="tg-a-pick">Pick from my chats</button></div>' +
     (L.length ? '<div class="tg-list">' + L.map((c, i) => `<div class="vx-lec tg-adm${c.enabled === false ? ' off' : ''}"><div class="vx-body" style="flex:1;min-width:0"><h4>${esc(c.label || c.title || c.ref)}</h4><span>${esc(c.title || '')} · ${esc(String(c.ref))}${c.enabled === false ? ' · hidden' : ''}</span></div>
-      <div class="tg-act"><button data-a="up" data-i="${i}" aria-label="Move up"><i class="fa-solid fa-arrow-up"></i></button><button data-a="dn" data-i="${i}" aria-label="Move down"><i class="fa-solid fa-arrow-down"></i></button><button data-a="lb" data-i="${i}" aria-label="Official label"><i class="fa-solid fa-pen"></i></button><button data-a="en" data-i="${i}" aria-label="Show or hide"><i class="fa-solid ${c.enabled === false ? 'fa-eye-slash' : 'fa-eye'}"></i></button><button data-a="rm" data-i="${i}" aria-label="Remove"><i class="fa-solid fa-trash"></i></button></div></div>`).join('') + '</div>'
+      <div class="tg-act"><button data-a="up" data-i="${i}" aria-label="Move up"><i class="fa-solid fa-arrow-up"></i></button><button data-a="dn" data-i="${i}" aria-label="Move down"><i class="fa-solid fa-arrow-down"></i></button><button data-a="lb" data-i="${i}" aria-label="Rename channel"><i class="fa-solid fa-pen"></i></button><button data-a="en" data-i="${i}" aria-label="Show or hide"><i class="fa-solid ${c.enabled === false ? 'fa-eye-slash' : 'fa-eye'}"></i></button><button data-a="rm" data-i="${i}" aria-label="Remove"><i class="fa-solid fa-trash"></i></button></div></div>`).join('') + '</div>'
       : '<div class="tg-empty">No approved channels yet.<br>Until you add one, students see the RBE_S test channel.</div>');
   $('tg-a-link').onclick = admAddLink; $('tg-a-pick').onclick = admPick;
   C().onclick = async e => {
     const b = e.target.closest('button[data-a]'); if (!b) return; const i = +b.dataset.i, c = L[i], a = b.dataset.a;
     try {
       if (a === 'up' || a === 'dn') { const j = a === 'up' ? i - 1 : i + 1; if (j < 0 || j >= L.length) return; [L[i], L[j]] = [L[j], L[i]]; for (let k = 0; k < L.length; k++) if (L[k].order !== k) await admSave(L[k].id, { order: k }); }
-      else if (a === 'lb') { const v = await ask({ title: 'Official label', text: 'Shown to all students. Empty = use the Telegram name.', value: c.label || '', max: 40, ok: 'Save' }); if (v == null) return; await admSave(c.id, { label: v.trim().slice(0, 40) }); }
+      else if (a === 'lb') { const v = await ask({ title: 'Channel name', text: 'Shown to all students. Empty = use the Telegram name.', value: c.label || '', max: 40, ok: 'Save' }); if (v == null) return; await admSave(c.id, { label: v.trim().slice(0, 40) }); }
       else if (a === 'en') await admSave(c.id, { enabled: c.enabled === false });
       else if (a === 'rm') { if (!(await W.showCustomConfirm('Remove channel', 'Remove "' + (c.title || c.ref) + '" for all students?', 'Remove', 'Cancel', 'warning'))) return; await admDel(c.id); }
     } catch (err) { admErr(err); }
@@ -51956,7 +52051,7 @@ async function admAddLink() {
   try {
     const ent = await T.client.getEntity(u);
     if (ent.className !== 'Channel') return W.showCustomAlert('Not a channel', 'This name is not a Telegram channel.', 'info');
-    if (await W.showCustomConfirm('Add this channel?', ent.title + (ent.noforwards ? ' (protected: watch only)' : ''), 'Add', 'Cancel', 'info')) await admAddNow(u, ent.title);
+    if (await W.showCustomConfirm('Add this channel?', ent.title + (ent.noforwards ? ' (protected: watch only)' : ''), 'Add', 'Cancel', 'info')) { const nm = await admName(ent.title); if (nm == null) return; await admAddNow(u, ent.title, nm); }
   } catch (e) { W.showCustomAlert('Not found', friendly(e), 'error'); }
 }
 async function admPick() {
@@ -51967,7 +52062,7 @@ async function admPick() {
   $('tg-p-back').onclick = renderAdmin; C().onclick = null;
   C().querySelectorAll('.tg-pk').forEach(el => el.onclick = async () => {
     const ent = ds[+el.dataset.i].entity;
-    if (await W.showCustomConfirm('Add this channel?', ent.title + (ent.noforwards ? ' (protected: watch only)' : ''), 'Add', 'Cancel', 'info')) await admAddNow(ent.username || String(ent.id), ent.title);
+    if (await W.showCustomConfirm('Add this channel?', ent.title + (ent.noforwards ? ' (protected: watch only)' : ''), 'Add', 'Cancel', 'info')) { const nm = await admName(ent.title); if (nm == null) return; await admAddNow(ent.username || String(ent.id), ent.title, nm); }
   });
 }
 W.tgAdmin = function () { if (W.currentRole === 'admin') renderAdmin(); };
