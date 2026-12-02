@@ -51764,7 +51764,7 @@ async function getClient() {
     { connectionRetries: 4, useWSS: W.__tgWss !== false, deviceModel: 'EXAMA Lectures', appVersion: '1.0' });
   return T.client;
 }
-async function drop() { try { if (T.client) await T.client.disconnect(); } catch (e) { } T.client = null; }
+async function drop() { try { if (T.pool) for (const c of T.pool.list) { try { c.disconnect(); } catch (e) { } } } catch (e) { } T.pool = null; try { if (T.client) await T.client.disconnect(); } catch (e) { } T.client = null; }
 
 async function doLogin() {
   capture(); logs.length = 0;
@@ -51958,7 +51958,7 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   const M = { lat: [], conn: null, first: 0, firstAt: 0, firstBytes: 0, dc: doc.dcId, home: '?', lagSum: 0, lagN: 0, lagMax: 0, connErr: '' };   /* speed diagnosis: where does the time go? */
   try { M.home = T.client.session.dcId; } catch (e) { }
   let lagLast = Date.now(); const lagT = setInterval(() => { const n = Date.now(), d = Math.max(0, n - lagLast - 250); lagLast = n; M.lagSum += d; M.lagN++; if (d > M.lagMax) M.lagMax = d; }, 250);   /* page busy meter: how late a 250 ms timer fires */
-  const dbg = () => { const l = M.lat, avg = l.length ? l.reduce((a, b) => a + b, 0) / l.length : 0, st = M.first && Date.now() - M.firstAt > 1500 ? ((got - M.firstBytes) / 1048576 / ((Date.now() - M.firstAt) / 1000)).toFixed(2) + ' MB/s' : '-'; return 'DC ' + M.dc + ' (home ' + M.home + '), connect ' + (M.conn == null ? '?' : (M.conn / 1000).toFixed(1) + ' s') + (M.connErr ? ' ERR ' + M.connErr : '') + ', first part at ' + (M.first ? (M.first / 1000).toFixed(1) + ' s' : '-') + ', speed after first part ' + st + ', ' + l.length + ' parts avg ' + (avg / 1000).toFixed(1) + ' s each, page lag avg ' + (M.lagN ? Math.round(M.lagSum / M.lagN) : 0) + ' ms max ' + Math.round(M.lagMax) + ' ms'; };
+  const dbg = () => { const l = M.lat, avg = l.length ? l.reduce((a, b) => a + b, 0) / l.length : 0, st = M.first && Date.now() - M.firstAt > 1500 ? ((got - M.firstBytes) / 1048576 / ((Date.now() - M.firstAt) / 1000)).toFixed(2) + ' MB/s' : '-'; return 'DC ' + M.dc + ' (home ' + M.home + '), connect ' + (M.conn == null ? '?' : (M.conn / 1000).toFixed(1) + ' s') + (M.connErr ? ' ERR ' + M.connErr : '') + ', extra connections ' + (M.wn || 0) + (M.wErr ? ' (err ' + M.wErr + ')' : '') + ', first part at ' + (M.first ? (M.first / 1000).toFixed(1) + ' s' : '-') + ', speed after first part ' + st + ', ' + l.length + ' parts avg ' + (avg / 1000).toFixed(1) + ' s each, page lag avg ' + (M.lagN ? Math.round(M.lagSum / M.lagN) : 0) + ' ms max ' + Math.round(M.lagMax) + ' ms'; };
   P.stop = () => { dead = true; gen++; clearInterval(lagT); };
   P.url = URL.createObjectURL(ms);
   const pl = P.pl = makePlayer(it, P.url, 'video/mp4', false);
@@ -51990,20 +51990,40 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   };
   mp4.onSegment = (id, user, buf, n) => { q[id].push(buf); pump(id); try { mp4.releaseUsedSamples(id, n); } catch (e) { } };
   async function* pipe(start, my) {   /* FAST: 8 requests in flight from the very first part, retry on failure, parts handed over in order */
-    const RS = 1048576, N = 6, total = Number(it.size) || Infinity, win = [];
+    const RS = 1048576, N = 8, total = Number(it.size) || Infinity, win = [];
+    const pool = (T.pool && T.pool.dc === doc.dcId) ? T.pool : (T.pool = { dc: doc.dcId, list: [], started: false }); let rr = 0; M.wn = pool.list.length;
+    /* EXTRA CONNECTIONS: the real Telegram app opens several connections to the file's data centre; GramJS in the browser uses just one. Start 3 more in the background (own clients that import this account's login for that DC). If any step fails they are simply not used. */
+    const spawn = () => {
+      if (pool.started) return; pool.started = true;
+      const L = T.lib; if (!L || !T.client.getDC) return;
+      (async () => {
+        let dcI = null; try { dcI = await T.client.getDC(doc.dcId); } catch (e) { } if (!dcI) return;
+        for (let i = 0; i < 3; i++) (async () => {
+          try {
+            const c = new L.TelegramClient(new L.sessions.StringSession(''), TG_API.id, TG_API.hash, { connectionRetries: 1, useWSS: W.__tgWss !== false, deviceModel: 'EXAMA Lectures', appVersion: '1.0' });
+            c.session.setDC(doc.dcId, dcI.ipAddress, dcI.port);
+            await c.connect();
+            const ex = await T.client.invoke(new L.Api.auth.ExportAuthorization({ dcId: doc.dcId }));
+            await c.invoke(new L.Api.auth.ImportAuthorization({ id: ex.id, bytes: ex.bytes }));
+            if (T.pool === pool) { pool.list.push(c); M.wn = pool.list.length; } else { try { c.disconnect(); } catch (e) { } }
+          } catch (e) { M.wErr = String(e && e.message || e).slice(0, 50); }
+        })();
+      })();
+    };
     const one = async o => {
       for (let tries = 0; tries < 4; tries++) {
         if (my !== gen) return null;
         const ts = Date.now();
-        try { for await (const c of T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(o), requestSize: RS })) { M.lat.push(Date.now() - ts); return c; } return null; }
-        catch (e) { const m = String(e && e.message || e), w = /FLOOD_WAIT_?(\d+)?|seconds is required.*?(\d+)/i.exec(m); await sleep(w ? Math.min(30, +(w[1] || w[2] || 3)) * 1000 : 800 * (tries + 1)); if (tries === 3) throw e; }
+        const w = tries === 0 && pool.list.length ? pool.list[(rr++) % (pool.list.length + 1)] : null;   /* undefined/null = the main connection */
+        try { const args = { file: fileLoc, offset: bi(o), requestSize: RS }; if (!w) args.dcId = doc.dcId; for await (const c of (w || T.client).iterDownload(args)) { M.lat.push(Date.now() - ts); return c; } return null; }
+        catch (e) { if (w) { pool.list = pool.list.filter(x => x !== w); M.wn = pool.list.length; } const m = String(e && e.message || e), w = /FLOOD_WAIT_?(\d+)?|seconds is required.*?(\d+)/i.exec(m); await sleep(w ? Math.min(30, +(w[1] || w[2] || 3)) * 1000 : 800 * (tries + 1)); if (tries === 3) throw e; }
       }
       return null;
     };
     if (M.conn == null) { const tc = Date.now(); try { if (T.client.getSender) await T.client.getSender(doc.dcId); } catch (e) { M.connErr = String(e && e.message || e).slice(0, 60); } M.conn = Date.now() - tc; }
     let nextOff = start;
     { const c0 = await one(start); if (!c0 || !c0.byteLength || my !== gen) return; if (!M.first) { M.first = Date.now() - t0; M.firstAt = Date.now(); M.firstBytes = c0.byteLength; }   /* first part alone: it opens the connection to the file's data centre; then go parallel */
-      yield c0; if (c0.byteLength < RS) return; nextOff = start + RS; }
+      spawn(); yield c0; if (c0.byteLength < RS) return; nextOff = start + RS; }
     while (my === gen) {
       while (win.length < N && nextOff < total) { const p = one(nextOff); p.catch(() => { }); win.push(p); nextOff += RS; }
       if (!win.length) return;
