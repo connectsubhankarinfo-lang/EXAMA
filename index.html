@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-02 (p): TELEGRAM SMALLER PIECES. On a phone a single 1 MB request got no answer for 60 s while 256 KB requests worked, so the video and its index are now read as 6 requests of 256 KB at the same time (run, fetchPar); the grey diagnostic line also shows the last request's size and time and how many requests are running. Only the tg-lectures-js script changed.
 Change 2026-12-02 (o): TELEGRAM SPEED. The video is now downloaded with 4 requests of 1 MB in flight at the same time (run(), pieces are still appended in order; a slow piece is retried once), and a large video index (moov at the end) is read the same way (fetchPar). Before, one 1 MB request waited for the previous one, so the speed was limited by the round trip to Telegram. Only the tg-lectures-js script changed.
 Change 2026-12-02 (n): TELEGRAM NO-DATA FIX. The first read of a video (64 KB) now waits 20 s, then reconnects to Telegram (new client, same saved login, resetClient) up to twice, instead of waiting 60 s on a stuck connection; thumbnails no longer download while a video is loading (they shared that connection and had no time limit); if Telegram still sends nothing the player stops (no pointless full download), names the Telegram server (DC) and shows a network test with a Try again button. Only the tg-lectures-js script changed.
 Change 2026-12-02 (m): TELEGRAM STREAM START: startup() reads only the first 64 KB to find where the index (moov) is; index at the end is read with 256 KB aligned requests (no repeated 1 MB blocks); while loading, the grey line under the title shows MB received and speed.
@@ -51993,7 +51994,7 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   mp4.onSegment = (id, user, buf, n) => { q[id].push(buf); pump(id); try { mp4.releaseUsedSamples(id, n); } catch (e) { } };
   async function run(from, my) {   /* download in order, a little ahead of the playhead (never the whole file in memory). Several 1 MB pieces are asked for at once, so a slow round trip no longer limits the speed. */
     const total = it.size || 0; if (!total) return runSeq(from, my);
-    const CH = 1048576, CONC = 4, pend = []; let next = from;
+    const CH = 262144, CONC = 6, pend = []; let next = from;
     const launch = o => {
       const to = Math.min(o + CH, total), one = () => fetchOnce(o, to, my, CH, 30000);
       const p = one().catch(e => { if (e && e.noData && my === gen) return one(); throw e; }); p.catch(() => { }); return { o, p };
@@ -52039,10 +52040,10 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     for (const id in sbs) { q[id].length = 0; const sb = sbs[id]; while (sb.updating) await new Promise(res => sb.addEventListener('updateend', res, { once: true })); try { sb.remove(0, ms.duration || 1e9); } catch (e) { } while (sb.updating) await new Promise(res => sb.addEventListener('updateend', res, { once: true })); }
     if (my !== gen) return; mp4.start(); run(Math.floor(r.offset / 1048576) * 1048576, my);
   }
-  let note = '';   /* shown in the grey line under the title while waiting */
+  let note = '', inflight = 0, lastMs = 0, lastKB = 0;   /* note: shown in the grey line under the title while waiting; the rest is for the diagnostic line */
   const noData = m => Object.assign(new Error(m), { noData: true });
   async function fetchOnce(from, to, my, rs, idle) {   /* one try at bytes [from, to); gives up (noData) when Telegram sends nothing for `idle` ms */
-    const out = new Uint8Array(to - from); let off = Math.floor(from / rs) * rs, filled = 0;
+    const out = new Uint8Array(to - from); let off = Math.floor(from / rs) * rs, filled = 0; const ts = Date.now(); inflight++;
     const itr = T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(off), requestSize: rs })[Symbol.asyncIterator]();
     try {
       for (; ;) {
@@ -52052,10 +52053,10 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
         if (!r || r.done) break;
         const chunk = r.value, u = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength), a = Math.max(from, off), b = Math.min(to, off + u.length);
         if (b > a) { out.set(u.subarray(a - off, b - off), a - from); filled += b - a; }
-        off += u.length; got += u.length; lastData = Date.now();
+        off += u.length; got += u.length; lastData = Date.now(); lastMs = lastData - ts; lastKB = Math.round(u.length / 1024);
         if (off >= to || !u.length) break;
       }
-    } finally { try { if (itr.return) itr.return(); } catch (e) { } }
+    } finally { inflight--; try { if (itr.return) itr.return(); } catch (e) { } }
     if (filled < to - from) throw new Error('the video ended before its index was read');
     return out;
   }
@@ -52073,8 +52074,8 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     }
     throw last || noData('Telegram did not answer');
   }
-  async function fetchPar(from, to, my, conc = 4) {   /* bytes [from, to) read by several 1 MB requests at once (used for a large video index) */
-    const CH = 1048576, out = new Uint8Array(to - from), parts = []; let k = 0;
+  async function fetchPar(from, to, my, conc = 6) {   /* bytes [from, to) read by several 256 KB requests at once (used for a large video index) */
+    const CH = 262144, out = new Uint8Array(to - from), parts = []; let k = 0;
     for (let o = Math.floor(from / CH) * CH; o < to; o += CH) parts.push(o);
     const worker = async () => {
       while (k < parts.length) {
@@ -52129,7 +52130,7 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   v.addEventListener('error', () => bad(new Error('Video error ' + (v.error ? v.error.code + ' ' + (v.error.message || '') : ''))));
   const clear = () => clearInterval(wd);
   const wd = setInterval(() => {
-    const now = Date.now(), diag = ' Step: ' + stage + '. ' + mb(got) + ' MB in ' + Math.round((now - t0) / 1000) + ' s (' + spd() + ')' + (moovSize ? ', index ' + mb(moovSize) + ' MB' : '') + ', ' + segs + ' parts, player ' + v.readyState;
+    const now = Date.now(), diag = ' Step: ' + stage + '. ' + mb(got) + ' MB in ' + Math.round((now - t0) / 1000) + ' s (' + spd() + ')' + (moovSize ? ', index ' + mb(moovSize) + ' MB' : '') + ', ' + segs + ' parts, player ' + v.readyState + ', last request ' + lastKB + ' KB in ' + (lastMs / 1000).toFixed(1) + ' s, ' + inflight + ' running';
     if (!settled && now - t0 > 12000) { const n = $('tgw-dl'); if (n) n.textContent = note || ('Loading... ' + mb(got) + ' MB received (' + spd() + ')'); } if (!got && now - t0 > 100000) bad(noData('Telegram sent no data in 100 s.' + diag));
     else if (got && now - lastData > 60000) bad(new Error('Telegram stopped sending data for 60 s.' + diag));
     else if (now - t0 > 240000) bad(new Error('Streaming did not start in 4 minutes.' + diag));
