@@ -14,6 +14,9 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-02 (d): TELEGRAM LECTURES POLISH: clearer error messages (offline, expired Telegram login, lost channel access, missing video); an expired or revoked Telegram session is wiped and the student is asked to log in again; thumbnail blob URLs are freed when leaving a channel; screen stays awake while a Telegram lecture plays (guarded, optional). No change to YouTube / Drive lectures.
+Change 2026-12-02 (c): TELEGRAM LECTURES ADMIN SCREEN (admins only, inside tg-lectures-view): add a channel by @username / t.me link or pick from the admin's own Telegram chats, set official label, order, show/hide, remove. Writes Firestore tg_channels (docId from ref; fields ref, title, label, order, enabled). Once tg_channels has at least one document the RBE_S fallback is no longer used. Private channels are stored by numeric id; students resolve them from their own joined chats. Needs Firestore rules: students read, admins write tg_channels. New ids: #tg-btn-admin, window.tgAdmin.
+Change 2026-12-02 (b): TELEGRAM LECTURES (new, separate section inside Lecture Hub). A student logs in with their OWN Telegram account (GramJS / MTProto in the page) and sees only approved channels they have joined (Firestore tg_channels: ref / channelId, title, label, order, enabled; until it has documents the fallback list is RBE_S), video posts only, in Lecture Hub style. New hash views #tg-lectures (view tg-lectures-view) and #tg-watch (view tg-watch-view, its own video.js player). New: header button in #video-hub-view (#btn-tg-lectures), the two views, style tg-css, script tg-lectures-js, an import map (first block in <head>) that gives the esm.sh GramJS bundle a working crypto helper (sha / random / pbkdf2 in plain JS), and :is(...) copies of the #video-hub-view / #video-watch-view style rules so the new views look identical. NOT changed: parseVideoLink, submitVideo, submitEditVideo, the Publish All Videos form, the Firebase videos collection, videosDB, playVideo, renderVideoFeed, the lecture progress and the offline download engine. localStorage keys: exama_tg_sess_<mobile> (Telegram login, this device only, never in Firebase or logs), exama_tg_lbl_<mobile> (channel labels), exama_tg_prog_<mobile> (watched / resume). Protected channels (noforwards) are watch-only: no download, share or forward. NOTE rule 5: TG_API (api_id / api_hash from my.telegram.org) sits in script tg-lectures-js and is visible to anyone who opens the file; the owner accepted this. Firestore rules must allow students to read tg_channels.
 Change 2026-12-02: NOVA QUIZ FOR THE APP'S NATIVE PDF READER. New script native-pdf-quiz (last block before </body>): window.__nativePdfQuiz({title,url,images:[base64 JPEG...]}) runs the SAME quiz engine as the web reader's Nova button (generatePdfQuiz): same prompt, fetchMultiImageQuizFromGemini, same quiz screen. The app's native PDF reader renders the pages and calls it; it checks typeof window.__nativePdfQuiz === 'function' before it shows its Nova button (old website = no button). window.EXAMA_PDF_QUIZ = true. Nothing else changed; the web reader and generatePdfQuiz are untouched.
 Change 2026-12-01 (q): Run Monitor / profile feed: tapping the comment button only opens the comments; the keyboard opens when the text field is tapped (mpfToggle no longer focuses it; Reply still focuses the field).
 Change 2026-12-01 (p): Budget Manager / Budget Room search now matches the All / Income / Expense switcher: the search button is one more tab of the same track, and the search bar that slides over the tabs uses the same light track, border and 14px curve with a white 11px field inside (css bm-plus-css .bm-sbtn / .bm-sov / .bm-sf).
@@ -59,6 +62,7 @@ Change 2026-11-28 (Nova Research v5): (1) web results use Tavily ADVANCED search
 Change 2026-11-28 (Nova Research v6): QUICK ANSWER box at the top of the results (section #nr-ia, class nr-wi; #nr-res gets class ia-on while it shows). Maths is worked out in the page by a small safe parser (calc / mathPrep / fmtNum: + - x / ^ % of, sqrt, cbrt, log, ln, abs, !, pi; no eval). Meanings, translations and short facts show Tavily's advanced answer (wUrl adds answer=advanced; the worker returns it as "answer"; wantsQuick decides which questions get the box). Nova is told the box's answer on its first turn (extraCtx) so both agree. Videos: no box around them any more, heading "Videos / From YouTube", rail runs edge to edge on phones. Web results: no "Web results" heading; each result is a card with site icon, site name, link path (siteName / crumb), title and a 3-line snippet. Style nr-css-v6.
 Change 2026-11-28 (v6b): Nova Research home: removed the 'What do you want to learn?' hero (mount) and the 'Pick a subject' row (homeHtml). It now starts with Recent / Saved answers / Try asking / Free study sources.
 ===== END NOTES ===== -->
+<script type="importmap" id="tg-importmap">{"imports":{"https://esm.sh/node/crypto.mjs":"data:text/javascript;charset=utf-8,import%20%2A%20as%20O%20from%20%22https%3A%2F%2Fesm.sh%2Fnode%2Fcrypto.mjs%3Forig%22%3B%0Aexport%20%2A%20from%20%22https%3A%2F%2Fesm.sh%2Fnode%2Fcrypto.mjs%3Forig%22%3B%0Aconst%20A%3D%7Bsha1%3A%22SHA-1%22%2Csha256%3A%22SHA-256%22%2Csha384%3A%22SHA-384%22%2Csha512%3A%22SHA-512%22%7D%3B%0Aconst%20te%3Dnew%20TextEncoder%28%29%3B%0Aconst%20norm%3Da%3D%3EString%28a%29.toLowerCase%28%29.replace%28%22-%22%2C%22%22%29%3B%0Aclass%20Hash%7B%0A%20%20constructor%28a%29%7Bthis.n%3DA%5Bnorm%28a%29%5D%3Bif%28%21this.n%29throw%20new%20Error%28%22Hash%20not%20supported%3A%20%22%2Ba%29%3Bthis.p%3D%5B%5D%3B%7D%0A%20%20update%28d%29%7Bthis.p.push%28typeof%20d%3D%3D%3D%22string%22%3Fte.encode%28d%29%3Anew%20Uint8Array%28d%29%29%3Breturn%20this%3B%7D%0A%20%20digest%28enc%29%7Blet%20l%3D0%3Bthis.p.forEach%28x%3D%3El%2B%3Dx.length%29%3Bconst%20all%3Dnew%20Uint8Array%28l%29%3Blet%20o%3D0%3Bthis.p.forEach%28x%3D%3E%7Ball.set%28x%2Co%29%3Bo%2B%3Dx.length%3B%7D%29%3B%0A%20%20%20%20return%20crypto.subtle.digest%28this.n%2Call%29.then%28r%3D%3E%7Bconst%20b%3DglobalThis.Buffer.from%28new%20Uint8Array%28r%29%29%3Breturn%20enc%3Fb.toString%28enc%29%3Ab%3B%7D%29%3B%7D%0A%7D%0Aexport%20function%20createHash%28a%29%7Breturn%20new%20Hash%28a%29%3B%7D%0Aexport%20function%20randomBytes%28n%29%7Breturn%20globalThis.Buffer.from%28crypto.getRandomValues%28new%20Uint8Array%28n%29%29%29%3B%7D%0A%2F%2A%20----%20synchronous%20SHA-512%20%2F%20PBKDF2-HMAC-SHA512%20in%20plain%20JS%20%28needed%20for%20the%20Telegram%202-step%20password%29%20----%20%2A%2F%0Aconst%20KH%3Dnew%20Int32Array%2880%29%2CKL%3Dnew%20Int32Array%2880%29%2CIV%3Dnew%20Int32Array%2816%29%3B%0A%28function%28%29%7B%0A%20%20const%20P%3D%5B%5D%3Bfor%28let%20n%3D2%3BP.length%3C80%3Bn%2B%2B%29%7Blet%20ok%3Dtrue%3Bfor%28let%20d%3D2%3Bd%2Ad%3C%3Dn%3Bd%2B%2B%29if%28n%25d%3D%3D%3D0%29%7Bok%3Dfalse%3Bbreak%3B%7Dif%28ok%29P.push%28n%29%3B%7D%0A%20%20const%20M%3D%281n%3C%3C64n%29-1n%3B%0A%20%20const%20iroot%3D%28x%2Ck%29%3D%3E%7Blet%20lo%3D0n%2Chi%3D1n%3Bwhile%28hi%2A%2ABigInt%28k%29%3C%3Dx%29hi%3C%3C%3D1n%3Bwhile%28lo%3Chi-1n%29%7Bconst%20m%3D%28lo%2Bhi%29%3E%3E1n%3Bif%28m%2A%2ABigInt%28k%29%3C%3Dx%29lo%3Dm%3Belse%20hi%3Dm%3B%7Dreturn%20lo%3B%7D%3B%0A%20%20P.forEach%28%28p%2Ci%29%3D%3E%7Bconst%20v%3Diroot%28BigInt%28p%29%3C%3C192n%2C3%29%26M%3BKH%5Bi%5D%3DNumber%28v%3E%3E32n%29%7C0%3BKL%5Bi%5D%3DNumber%28v%260xffffffffn%29%7C0%3B%7D%29%3B%0A%20%20P.slice%280%2C8%29.forEach%28%28p%2Ci%29%3D%3E%7Bconst%20v%3Diroot%28BigInt%28p%29%3C%3C128n%2C2%29%26M%3BIV%5B2%2Ai%5D%3DNumber%28v%3E%3E32n%29%7C0%3BIV%5B2%2Ai%2B1%5D%3DNumber%28v%260xffffffffn%29%7C0%3B%7D%29%3B%0A%7D%29%28%29%3B%0Aconst%20Wh%3Dnew%20Int32Array%2880%29%2CWl%3Dnew%20Int32Array%2880%29%2CTWO32%3D4294967296%3B%0Afunction%20compress%28st%2Cblk%29%7B%0A%20%20for%28let%20i%3D0%3Bi%3C16%3Bi%2B%2B%29%7BWh%5Bi%5D%3Dblk%5B2%2Ai%5D%3BWl%5Bi%5D%3Dblk%5B2%2Ai%2B1%5D%3B%7D%0A%20%20for%28let%20i%3D16%3Bi%3C80%3Bi%2B%2B%29%7B%0A%20%20%20%20let%20xh%3DWh%5Bi-15%5D%2Cxl%3DWl%5Bi-15%5D%3B%0A%20%20%20%20const%20s0h%3D%28%28xh%3E%3E%3E1%29%7C%28xl%3C%3C31%29%29%5E%28%28xh%3E%3E%3E8%29%7C%28xl%3C%3C24%29%29%5E%28xh%3E%3E%3E7%29%3B%0A%20%20%20%20const%20s0l%3D%28%28xl%3E%3E%3E1%29%7C%28xh%3C%3C31%29%29%5E%28%28xl%3E%3E%3E8%29%7C%28xh%3C%3C24%29%29%5E%28%28xl%3E%3E%3E7%29%7C%28xh%3C%3C25%29%29%3B%0A%20%20%20%20xh%3DWh%5Bi-2%5D%3Bxl%3DWl%5Bi-2%5D%3B%0A%20%20%20%20const%20s1h%3D%28%28xh%3E%3E%3E19%29%7C%28xl%3C%3C13%29%29%5E%28%28xl%3E%3E%3E29%29%7C%28xh%3C%3C3%29%29%5E%28xh%3E%3E%3E6%29%3B%0A%20%20%20%20const%20s1l%3D%28%28xl%3E%3E%3E19%29%7C%28xh%3C%3C13%29%29%5E%28%28xh%3E%3E%3E29%29%7C%28xl%3C%3C3%29%29%5E%28%28xl%3E%3E%3E6%29%7C%28xh%3C%3C26%29%29%3B%0A%20%20%20%20const%20lo%3D%28Wl%5Bi-16%5D%3E%3E%3E0%29%2B%28s0l%3E%3E%3E0%29%2B%28Wl%5Bi-7%5D%3E%3E%3E0%29%2B%28s1l%3E%3E%3E0%29%3B%0A%20%20%20%20Wl%5Bi%5D%3Dlo%7C0%3BWh%5Bi%5D%3D%28Wh%5Bi-16%5D%2Bs0h%2BWh%5Bi-7%5D%2Bs1h%2BMath.floor%28lo%2FTWO32%29%29%7C0%3B%0A%20%20%7D%0A%20%20let%20aH%3Dst%5B0%5D%2CaL%3Dst%5B1%5D%2CbH%3Dst%5B2%5D%2CbL%3Dst%5B3%5D%2CcH%3Dst%5B4%5D%2CcL%3Dst%5B5%5D%2CdH%3Dst%5B6%5D%2CdL%3Dst%5B7%5D%2CeH%3Dst%5B8%5D%2CeL%3Dst%5B9%5D%2CfH%3Dst%5B10%5D%2CfL%3Dst%5B11%5D%2CgH%3Dst%5B12%5D%2CgL%3Dst%5B13%5D%2ChH%3Dst%5B14%5D%2ChL%3Dst%5B15%5D%3B%0A%20%20for%28let%20i%3D0%3Bi%3C80%3Bi%2B%2B%29%7B%0A%20%20%20%20const%20S1h%3D%28%28eH%3E%3E%3E14%29%7C%28eL%3C%3C18%29%29%5E%28%28eH%3E%3E%3E18%29%7C%28eL%3C%3C14%29%29%5E%28%28eL%3E%3E%3E9%29%7C%28eH%3C%3C23%29%29%3B%0A%20%20%20%20const%20S1l%3D%28%28eL%3E%3E%3E14%29%7C%28eH%3C%3C18%29%29%5E%28%28eL%3E%3E%3E18%29%7C%28eH%3C%3C14%29%29%5E%28%28eH%3E%3E%3E9%29%7C%28eL%3C%3C23%29%29%3B%0A%20%20%20%20const%20chH%3D%28eH%26fH%29%5E%28~eH%26gH%29%2CchL%3D%28eL%26fL%29%5E%28~eL%26gL%29%3B%0A%20%20%20%20let%20lo%3D%28hL%3E%3E%3E0%29%2B%28S1l%3E%3E%3E0%29%2B%28chL%3E%3E%3E0%29%2B%28KL%5Bi%5D%3E%3E%3E0%29%2B%28Wl%5Bi%5D%3E%3E%3E0%29%3B%0A%20%20%20%20const%20t1h%3D%28hH%2BS1h%2BchH%2BKH%5Bi%5D%2BWh%5Bi%5D%2BMath.floor%28lo%2FTWO32%29%29%7C0%2Ct1l%3Dlo%7C0%3B%0A%20%20%20%20const%20S0h%3D%28%28aH%3E%3E%3E28%29%7C%28aL%3C%3C4%29%29%5E%28%28aL%3E%3E%3E2%29%7C%28aH%3C%3C30%29%29%5E%28%28aL%3E%3E%3E7%29%7C%28aH%3C%3C25%29%29%3B%0A%20%20%20%20const%20S0l%3D%28%28aL%3E%3E%3E28%29%7C%28aH%3C%3C4%29%29%5E%28%28aH%3E%3E%3E2%29%7C%28aL%3C%3C30%29%29%5E%28%28aH%3E%3E%3E7%29%7C%28aL%3C%3C25%29%29%3B%0A%20%20%20%20const%20mH%3D%28aH%26bH%29%5E%28aH%26cH%29%5E%28bH%26cH%29%2CmL%3D%28aL%26bL%29%5E%28aL%26cL%29%5E%28bL%26cL%29%3B%0A%20%20%20%20lo%3D%28S0l%3E%3E%3E0%29%2B%28mL%3E%3E%3E0%29%3B%0A%20%20%20%20const%20t2h%3D%28S0h%2BmH%2BMath.floor%28lo%2FTWO32%29%29%7C0%2Ct2l%3Dlo%7C0%3B%0A%20%20%20%20hH%3DgH%3BhL%3DgL%3BgH%3DfH%3BgL%3DfL%3BfH%3DeH%3BfL%3DeL%3B%0A%20%20%20%20lo%3D%28dL%3E%3E%3E0%29%2B%28t1l%3E%3E%3E0%29%3BeL%3Dlo%7C0%3BeH%3D%28dH%2Bt1h%2BMath.floor%28lo%2FTWO32%29%29%7C0%3B%0A%20%20%20%20dH%3DcH%3BdL%3DcL%3BcH%3DbH%3BcL%3DbL%3BbH%3DaH%3BbL%3DaL%3B%0A%20%20%20%20lo%3D%28t1l%3E%3E%3E0%29%2B%28t2l%3E%3E%3E0%29%3BaL%3Dlo%7C0%3BaH%3D%28t1h%2Bt2h%2BMath.floor%28lo%2FTWO32%29%29%7C0%3B%0A%20%20%7D%0A%20%20const%20add%3D%28j%2Ch%2Cl%29%3D%3E%7Bconst%20lo%3D%28st%5Bj%2B1%5D%3E%3E%3E0%29%2B%28l%3E%3E%3E0%29%3Bst%5Bj%2B1%5D%3Dlo%7C0%3Bst%5Bj%5D%3D%28st%5Bj%5D%2Bh%2BMath.floor%28lo%2FTWO32%29%29%7C0%3B%7D%3B%0A%20%20add%280%2CaH%2CaL%29%3Badd%282%2CbH%2CbL%29%3Badd%284%2CcH%2CcL%29%3Badd%286%2CdH%2CdL%29%3Badd%288%2CeH%2CeL%29%3Badd%2810%2CfH%2CfL%29%3Badd%2812%2CgH%2CgL%29%3Badd%2814%2ChH%2ChL%29%3B%0A%7D%0Afunction%20toWords%28bytes%2Coff%2Cn%29%7Bconst%20w%3Dnew%20Int32Array%2832%29%3Bfor%28let%20i%3D0%3Bi%3Cn%3Bi%2B%3D4%29%7Blet%20v%3D0%3Bfor%28let%20k%3D0%3Bk%3C4%3Bk%2B%2B%29v%3D%28v%3C%3C8%29%7C%28i%2Bk%3Cn%3Fbytes%5Boff%2Bi%2Bk%5D%3A0%29%3Bw%5Bi%3E%3E2%5D%3Dv%3B%7Dreturn%20w%3B%7D%0Afunction%20finish%28st%2Cbytes%2CprefixLen%29%7B%20%20%20%2F%2A%20hash%20%27bytes%27%20continuing%20from%20state%20st%3B%20prefixLen%20%3D%20bytes%20already%20hashed%20%2A%2F%0A%20%20const%20total%3DprefixLen%2Bbytes.length%3Blet%20p%3D0%3B%0A%20%20while%28bytes.length-p%3E%3D128%29%7Bcompress%28st%2CtoWords%28bytes%2Cp%2C128%29%29%3Bp%2B%3D128%3B%7D%0A%20%20const%20rest%3Dbytes.length-p%2Clast%3Dnew%20Uint8Array%28256%29%3Blast.set%28bytes.subarray%28p%29%2C0%29%3Blast%5Brest%5D%3D0x80%3B%0A%20%20const%20len%3Drest%2B1%2B16%3C%3D128%3F128%3A256%3Bconst%20bits%3Dtotal%2A8%3B%0A%20%20for%28let%20i%3D0%3Bi%3C8%3Bi%2B%2B%29last%5Blen-1-i%5D%3DMath.floor%28bits%2FMath.pow%282%2C8%2Ai%29%29%26255%3B%0A%20%20for%28let%20o%3D0%3Bo%3Clen%3Bo%2B%3D128%29compress%28st%2CtoWords%28last%2Co%2C128%29%29%3B%0A%20%20return%20st%3B%0A%7D%0Afunction%20stBytes%28st%29%7Bconst%20o%3Dnew%20Uint8Array%2864%29%3Bfor%28let%20i%3D0%3Bi%3C16%3Bi%2B%2B%29%7Bo%5B4%2Ai%5D%3Dst%5Bi%5D%3E%3E%3E24%3Bo%5B4%2Ai%2B1%5D%3Dst%5Bi%5D%3E%3E%3E16%3Bo%5B4%2Ai%2B2%5D%3Dst%5Bi%5D%3E%3E%3E8%3Bo%5B4%2Ai%2B3%5D%3Dst%5Bi%5D%3B%7Dreturn%20o%3B%7D%0Afunction%20sha512%28bytes%29%7Breturn%20stBytes%28finish%28IV.slice%28%29%2Cbytes%2C0%29%29%3B%7D%0Aexport%20function%20pbkdf2Sync%28pw%2Csalt%2Citer%2Ckeylen%2Cdg%29%7B%0A%20%20if%28dg%26%26norm%28dg%29%21%3D%3D%22sha512%22%29throw%20new%20Error%28%22pbkdf2%3A%20only%20sha512%20is%20supported%20here%22%29%3B%0A%20%20let%20key%3Dtypeof%20pw%3D%3D%3D%22string%22%3Fte.encode%28pw%29%3Anew%20Uint8Array%28pw%29%3Bsalt%3Dtypeof%20salt%3D%3D%3D%22string%22%3Fte.encode%28salt%29%3Anew%20Uint8Array%28salt%29%3B%0A%20%20if%28key.length%3E128%29key%3Dsha512%28key%29%3B%0A%20%20const%20ip%3Dnew%20Uint8Array%28128%29.fill%280x36%29%2Cop%3Dnew%20Uint8Array%28128%29.fill%280x5c%29%3B%0A%20%20for%28let%20i%3D0%3Bi%3Ckey.length%3Bi%2B%2B%29%7Bip%5Bi%5D%5E%3Dkey%5Bi%5D%3Bop%5Bi%5D%5E%3Dkey%5Bi%5D%3B%7D%0A%20%20const%20iS%3DIV.slice%28%29%3Bcompress%28iS%2CtoWords%28ip%2C0%2C128%29%29%3Bconst%20oS%3DIV.slice%28%29%3Bcompress%28oS%2CtoWords%28op%2C0%2C128%29%29%3B%0A%20%20const%20out%3Dnew%20Uint8Array%28Math.ceil%28keylen%2F64%29%2A64%29%2Cblk%3Dnew%20Int32Array%2832%29%2Cacc%3Dnew%20Int32Array%2816%29%2Ccur%3Dnew%20Int32Array%2816%29%3B%0A%20%20for%28let%20b%3D1%3Bb%2A64-64%3Ckeylen%3Bb%2B%2B%29%7B%0A%20%20%20%20const%20m%3Dnew%20Uint8Array%28salt.length%2B4%29%3Bm.set%28salt%2C0%29%3Bm%5Bsalt.length%5D%3Db%3E%3E%3E24%3Bm%5Bsalt.length%2B1%5D%3Db%3E%3E%3E16%3Bm%5Bsalt.length%2B2%5D%3Db%3E%3E%3E8%3Bm%5Bsalt.length%2B3%5D%3Db%3B%0A%20%20%20%20const%20inner%3Dfinish%28iS.slice%28%29%2Cm%2C128%29%3Bconst%20u%3Dfinish%28oS.slice%28%29%2CstBytes%28inner%29%2C128%29%3B%0A%20%20%20%20for%28let%20i%3D0%3Bi%3C16%3Bi%2B%2B%29%7Bacc%5Bi%5D%3Du%5Bi%5D%3Bcur%5Bi%5D%3Du%5Bi%5D%3B%7D%0A%20%20%20%20for%28let%20n%3D1%3Bn%3Citer%3Bn%2B%2B%29%7B%0A%20%20%20%20%20%20const%20s%3DiS.slice%28%29%3Bblk.fill%280%29%3Bfor%28let%20i%3D0%3Bi%3C16%3Bi%2B%2B%29blk%5Bi%5D%3Dcur%5Bi%5D%3Bblk%5B16%5D%3D0x80000000%7C0%3Bblk%5B31%5D%3D1536%3Bcompress%28s%2Cblk%29%3B%0A%20%20%20%20%20%20const%20t%3DoS.slice%28%29%3Bblk.fill%280%29%3Bfor%28let%20i%3D0%3Bi%3C16%3Bi%2B%2B%29blk%5Bi%5D%3Ds%5Bi%5D%3Bblk%5B16%5D%3D0x80000000%7C0%3Bblk%5B31%5D%3D1536%3Bcompress%28t%2Cblk%29%3B%0A%20%20%20%20%20%20for%28let%20i%3D0%3Bi%3C16%3Bi%2B%2B%29%7Bcur%5Bi%5D%3Dt%5Bi%5D%3Bacc%5Bi%5D%5E%3Dt%5Bi%5D%3B%7D%0A%20%20%20%20%7D%0A%20%20%20%20out.set%28stBytes%28acc%29%2C%28b-1%29%2A64%29%3B%0A%20%20%7D%0A%20%20return%20globalThis.Buffer.from%28out.subarray%280%2Ckeylen%29%29%3B%0A%7D%0Aexport%20function%20pbkdf2%28pw%2Csalt%2Cit%2Clen%2Cdg%2Ccb%29%7BsetTimeout%28%28%29%3D%3E%7Blet%20r%3Btry%7Br%3Dpbkdf2Sync%28pw%2Csalt%2Cit%2Clen%2Cdg%29%3B%7Dcatch%28e%29%7Breturn%20cb%28e%29%3B%7Dcb%28null%2Cr%29%3B%7D%2C0%29%3B%7D%0Aconst%20D%3DObject.assign%28%7B%7D%2CO.default%7C%7C%7B%7D%2C%7BcreateHash%2CrandomBytes%2Cpbkdf2%2Cpbkdf2Sync%7D%29%3B%0Aexport%20default%20D%3B%0A"}}</script>
 <link rel="preconnect" href="https://cdn.tailwindcss.com">
 <link rel="preconnect" href="https://cdnjs.cloudflare.com">
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
@@ -1942,7 +1946,7 @@ html.is-tablet #nfb-list > p { grid-column: 1 / -1; }
 </style>
 <style id="vx-style">:root{--vx-ink:#0f172a;--vx-mut:#64748b;--vx-line:#e6e8f2;--vx-bg:#f5f6fb;--vx-b1:#4f46e5;--vx-b2:#7c3aed;--vx-ok:#059669}
 /* ===== VIDEO HUB ===== */
-#video-hub-view{background:var(--vx-bg)!important}
+:is(#video-hub-view,#tg-lectures-view){background:var(--vx-bg)!important}
 .vx-hdr{display:flex;align-items:center;gap:12px;padding:calc(env(safe-area-inset-top,0px) + 2.4rem) 16px 14px;background:#fff;border-bottom:1px solid var(--vx-line);flex-shrink:0}
 @media(min-width:768px){.vx-hdr{padding:20px 28px 16px}}
 .vx-iconbtn{width:40px;height:40px;border-radius:12px;border:1px solid var(--vx-line);background:#fff;color:var(--vx-ink);align-items:center;justify-content:center;flex-shrink:0;transition:.15s}
@@ -1986,7 +1990,7 @@ html.is-tablet #nfb-list > p { grid-column: 1 / -1; }
 .vx-acts button.del{background:#fef2f2;color:#dc2626}
 @media(max-width:480px){.vx-lec.adm{grid-template-columns:24px 1fr auto}.vx-lec.adm .vx-th{grid-column:2;width:100%}.vx-lec.adm .vx-body{grid-column:2}.vx-lec.adm .vx-acts{grid-row:1/3;grid-column:3;flex-direction:column}.vx-lec.adm .vx-ctl{grid-row:1/3}}
 /* ===== WATCH VIEW ===== */
-#video-watch-view{background:var(--vx-bg)!important}
+:is(#video-watch-view,#tg-watch-view){background:var(--vx-bg)!important}
 .vx-wtop{display:flex;align-items:center;gap:12px;padding:calc(env(safe-area-inset-top,0px) + .6rem) 14px .6rem;background:#0b1020;color:#fff;flex-shrink:0}
 @media(min-width:768px){.vx-wtop{padding-top:calc(env(safe-area-inset-top,0px) + 2.2rem)}}
 .vx-wtop .vx-iconbtn{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.14);color:#fff}
@@ -2222,7 +2226,7 @@ body,
                 }
 .glass-nav,
                 
-                #video-watch-view>div:first-child,
+                :is(#video-watch-view,#tg-watch-view)>div:first-child,
                 #discus-video-modal>div:first-child,
                 #student-directory-view>div:first-child,
                 #admin-profile-view>div:first-child,
@@ -2234,7 +2238,7 @@ body,
                  #target-calc-view>div:first-child,
                  #materials-view>div:first-child,
              #feature-doc-view>div:first-child,
-                #video-hub-view>div:first-child,
+                :is(#video-hub-view,#tg-lectures-view)>div:first-child,
                #syllabus-view>div:first-child,
               #math-workout-view>div:first-child,
                #weekly-targets-view>div:first-child,
@@ -2275,7 +2279,7 @@ html.is-tablet.is-landscape #student-view>div:first-child {
 html.is-tablet.is-landscape #admin-view>div:first-child {
                     padding-top: max(5rem, env(safe-area-inset-top)) !important;
                 }
-html.is-tablet.is-landscape #video-watch-view>div:first-child,
+html.is-tablet.is-landscape :is(#video-watch-view,#tg-watch-view)>div:first-child,
                 html.is-tablet.is-landscape  #discus-video-modal>div:first-child,
                 html.is-tablet.is-landscape #student-directory-view>div:first-child,
                 html.is-tablet.is-landscape #admin-profile-view>div:first-child,
@@ -2288,7 +2292,7 @@ html.is-tablet.is-landscape #video-watch-view>div:first-child,
                 html.is-tablet.is-landscape #target-calc-view>div:first-child,
                 html.is-tablet.is-landscape #materials-view>div:first-child,
                 html.is-tablet.is-landscape #feature-doc-view>div:first-child,
-                html.is-tablet.is-landscape #video-hub-view>div:first-child,
+                html.is-tablet.is-landscape :is(#video-hub-view,#tg-lectures-view)>div:first-child,
                 html.is-tablet.is-landscape #syllabus-view>div:first-child,
                 html.is-tablet.is-landscape #math-workout-view>div:first-child,
                 html.is-tablet.is-landscape #weekly-targets-view>div:first-child,
@@ -2316,7 +2320,7 @@ html.is-tablet.is-portrait #student-view>div:first-child {
 html.is-tablet.is-portrait #admin-view>div:first-child {
                     padding-top: max(5rem, env(safe-area-inset-top)) !important;
                 }
-html.is-tablet.is-portrait #video-watch-view>div:first-child,
+html.is-tablet.is-portrait :is(#video-watch-view,#tg-watch-view)>div:first-child,
                 html.is-tablet.is-portrait #discus-video-modal>div:first-child,
                 html.is-tablet.is-portrait #student-directory-view>div:first-child,
                 html.is-tablet.is-portrait #admin-profile-view>div:first-child,
@@ -2329,7 +2333,7 @@ html.is-tablet.is-portrait #video-watch-view>div:first-child,
                 html.is-tablet.is-portrait #target-calc-view>div:first-child,
                 html.is-tablet.is-portrait #materials-view>div:first-child,
                 html.is-tablet.is-portrait #feature-doc-view>div:first-child,
-                html.is-tablet.is-portrait #video-hub-view>div:first-child,
+                html.is-tablet.is-portrait :is(#video-hub-view,#tg-lectures-view)>div:first-child,
                 html.is-tablet.is-portrait #syllabus-view>div:first-child,
                 html.is-tablet.is-portrait #math-workout-view>div:first-child,
                 html.is-tablet.is-portrait #weekly-targets-view>div:first-child,
@@ -2617,7 +2621,7 @@ button:active {
                 #weekly-targets-view>div:nth-child(2),
                 #session-timer-view>div:nth-child(2),
                 #nova-chat-view .overflow-y-auto,
-                #video-hub-view>div:nth-child(2),
+                :is(#video-hub-view,#tg-lectures-view)>div:nth-child(2),
                 #math-workout-view>div:nth-child(2) {
                     will-change: scroll-position;
                     -webkit-overflow-scrolling: touch;
@@ -5107,7 +5111,7 @@ html.bn-tab body .fade-in:not(#_):not(#__):not(#___):not(#____):not(#_____):not(
 #bn .bn-i.on svg,#bn .bn-i.on .bn-dp{animation:bnPop .5s var(--bn-e) both}
 #bn .bn-i:active svg,#bn .bn-i:active .bn-dp{animation:none;transform:scale(.86)}
 /* every other screen keeps its content above the bar */
-html.bn-on :is(#notice-board-view,#target-calc-view,#materials-view,#fitness-view,#weekly-targets-view,#session-timer-view,#nova-chat-view,#video-hub-view,#video-watch-view,#syllabus-view,#math-workout-view,#student-directory-view,#budget-manager-view,#budget-track-view,#budget-room-view,#budget-room-detail-view,#exam-calendar-view,#challenge-view,#leaderboard-view,#alarms-view,#quotes-view,#auto-quotes-view,#motivation-view,#nova-mentor-view,#nova-research-view,#doubt-board-view){padding-bottom:var(--bn-h)!important}
+html.bn-on :is(#notice-board-view,#target-calc-view,#materials-view,#fitness-view,#weekly-targets-view,#session-timer-view,#nova-chat-view,:is(#video-hub-view,#tg-lectures-view),:is(#video-watch-view,#tg-watch-view),#syllabus-view,#math-workout-view,#student-directory-view,#budget-manager-view,#budget-track-view,#budget-room-view,#budget-room-detail-view,#exam-calendar-view,#challenge-view,#leaderboard-view,#alarms-view,#quotes-view,#auto-quotes-view,#motivation-view,#nova-mentor-view,#nova-research-view,#doubt-board-view){padding-bottom:var(--bn-h)!important}
 @media (prefers-reduced-motion:reduce){#bn .bn-i,#bn .bn-ind{transition:none}#bn .bn-i.on svg,#bn .bn-i.on .bn-dp{animation:none}}
 /* ===== Exam screen ===== */
 #exams-view{background:#f4f5f9;font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
@@ -5228,11 +5232,11 @@ html.bn-on.bn-fab:not(.bn-kb) :is(#rt-fab,#bm-fab,#room-fab,#doubt-board-view .d
 #bn .bn-in{width:100%;max-width:none;margin:0;box-sizing:border-box;height:calc(58px + env(safe-area-inset-bottom,0px));padding:5px max(10px,env(safe-area-inset-right,0px)) calc(5px + env(safe-area-inset-bottom,0px)) max(10px,env(safe-area-inset-left,0px));border-radius:28px 28px 0 0;border-width:1px 0 0 0;background:rgba(255,255,255,.92);box-shadow:0 -8px 26px -12px rgba(15,23,42,.22),0 -1px 4px -2px rgba(15,23,42,.06)}
 #bn .bn-ind{bottom:calc(5px + env(safe-area-inset-bottom,0px))}
 /* Material Hub, Lecture Hub and Watch: gray-white active button with dark icon + label */
-#bn:is([data-t="materials"],[data-t="video-hub"],[data-t="video-watch"]) .bn-i.on{color:#334155}
-#bn:is([data-t="materials"],[data-t="video-hub"],[data-t="video-watch"]) .bn-i.on svg .f{fill:rgba(51,65,85,.14)}
+#bn:is([data-t="materials"],[data-t="video-hub"],[data-t="video-watch"],[data-t="tg-lectures"],[data-t="tg-watch"]) .bn-i.on{color:#334155}
+#bn:is([data-t="materials"],[data-t="video-hub"],[data-t="video-watch"],[data-t="tg-lectures"],[data-t="tg-watch"]) .bn-i.on svg .f{fill:rgba(51,65,85,.14)}
 /* same look as Home / Exams on every other screen: no solid strip above the bar - the page scrolls under it, and only the scroll area keeps the bottom gap */
-html.bn-on :is(#notice-board-view,#target-calc-view,#materials-view,#fitness-view,#weekly-targets-view,#session-timer-view,#video-hub-view,#video-watch-view,#syllabus-view,#student-directory-view,#budget-manager-view,#budget-track-view,#budget-room-view,#budget-room-detail-view,#exam-calendar-view,#challenge-view,#leaderboard-view,#alarms-view,#quotes-view,#auto-quotes-view,#motivation-view,#nova-mentor-view,#nova-research-view){padding-bottom:0!important}
-html.bn-on :is(#notice-board-view,#target-calc-view,#materials-view,#fitness-view,#weekly-targets-view,#session-timer-view,#video-hub-view,#video-watch-view,#syllabus-view,#student-directory-view,#budget-manager-view,#budget-track-view,#budget-room-view,#budget-room-detail-view,#exam-calendar-view,#challenge-view,#leaderboard-view,#alarms-view,#quotes-view,#auto-quotes-view,#motivation-view,#nova-mentor-view,#nova-research-view)>:is(.overflow-y-auto,.vx-scroll,.vx-wmain,.qm-sheet,.nv-bd){padding-bottom:calc(var(--bn-h) + 16px)!important}
+html.bn-on :is(#notice-board-view,#target-calc-view,#materials-view,#fitness-view,#weekly-targets-view,#session-timer-view,:is(#video-hub-view,#tg-lectures-view),:is(#video-watch-view,#tg-watch-view),#syllabus-view,#student-directory-view,#budget-manager-view,#budget-track-view,#budget-room-view,#budget-room-detail-view,#exam-calendar-view,#challenge-view,#leaderboard-view,#alarms-view,#quotes-view,#auto-quotes-view,#motivation-view,#nova-mentor-view,#nova-research-view){padding-bottom:0!important}
+html.bn-on :is(#notice-board-view,#target-calc-view,#materials-view,#fitness-view,#weekly-targets-view,#session-timer-view,:is(#video-hub-view,#tg-lectures-view),:is(#video-watch-view,#tg-watch-view),#syllabus-view,#student-directory-view,#budget-manager-view,#budget-track-view,#budget-room-view,#budget-room-detail-view,#exam-calendar-view,#challenge-view,#leaderboard-view,#alarms-view,#quotes-view,#auto-quotes-view,#motivation-view,#nova-mentor-view,#nova-research-view)>:is(.overflow-y-auto,.vx-scroll,.vx-wmain,.qm-sheet,.nv-bd){padding-bottom:calc(var(--bn-h) + 16px)!important}
 </style>
 <style id="bn-sc-style">/* ===== bottom bar: swipe gestures + student shortcut picker (same look as the Settings panel: grey sheet, white grouped lists, coloured icon tiles, green switches) ===== */
 #bn .bn-in{touch-action:none}
@@ -7529,6 +7533,7 @@ html.is-tablet #feature-doc-view .gd-hero{padding-top:calc(max(2.25rem,env(safe-
                 <div class="dk-row">
                     <button onclick="vhGoBack()" class="dk-btn" aria-label="Back"><i class="fa-solid fa-arrow-left"></i></button>
                     <div style="min-width:0;flex:1"><h2 id="vh-header-title">My Classes</h2><p id="vh-header-subtitle" class="dk-sub">Select a Subject</p></div>
+                    <button id="btn-tg-lectures" onclick="window.location.hash='tg-lectures'" class="dk-btn" title="Telegram Lectures" aria-label="Telegram Lectures"><i class="fa-brands fa-telegram"></i></button>
                     <button id="btn-upload-video" onclick="document.getElementById('video-upload-modal')?.classList.remove('hidden-view')" class="dk-btn hidden" title="Post New Video"><i class="fa-solid fa-plus"></i></button>
                 </div>
             </div>
@@ -7745,6 +7750,46 @@ html.is-tablet #feature-doc-view .gd-hero{padding-top:calc(max(2.25rem,env(safe-
                 <div class="vx-side no-scrollbar">
                     <div class="vx-sh"><h4>Up next</h4><span id="topic-progress-text"></span></div>
                     <div id="watch-related-list" class="vx-pls"></div>
+                </div>
+            </div>
+        </div>
+        <!-- ========================================== -->
+        <!-- TELEGRAM LECTURES (separate section; does not touch YouTube / Drive lectures) -->
+        <!-- ========================================== -->
+        <div id="tg-lectures-view" class="hidden-view absolute inset-0 bg-[#f8fafc] z-[80] flex flex-col slide-left ">
+            <div class="vx-hdr dk-hdr hdr-r hdr-p">
+                <div class="dk-row">
+                    <button onclick="tgBack()" class="dk-btn" aria-label="Back"><i class="fa-solid fa-arrow-left"></i></button>
+                    <div style="min-width:0;flex:1"><h2 id="tg-header-title">Telegram Lectures</h2><p id="tg-header-subtitle" class="dk-sub">Select a Channel</p></div>
+                    <button id="tg-btn-admin" onclick="tgAdmin()" class="dk-btn hidden" title="Approved channels (admin)" aria-label="Approved channels"><i class="fa-solid fa-sliders"></i></button>
+                    <button id="tg-btn-logout" onclick="tgLogout()" class="dk-btn hidden" title="Log out of Telegram"><i class="fa-solid fa-right-from-bracket"></i></button>
+                </div>
+            </div>
+            <div class="vx-scroll no-scrollbar">
+                <div id="tg-dynamic-container" class="vx-wrap p-3 sm:p-6 pb-24"></div>
+            </div>
+            <div id="tg-sheet" data-native-kb="1"><div class="tg-sheet-box">
+                <h3 id="tg-sh-t"></h3><p id="tg-sh-p"></p>
+                <input id="tg-sh-in" autocomplete="off" data-native-kb="1">
+                <div id="tg-sh-e" class="tg-sh-e"></div>
+                <div id="tg-sh-note" class="tg-sh-note">Your Telegram login stays only on this phone. EXAMA never stores it.</div>
+                <div class="tg-sh-row"><button id="tg-sh-no" type="button">Cancel</button><button id="tg-sh-ok" type="button" class="ok">Next</button></div>
+            </div></div>
+        </div>
+        <div id="tg-watch-view" class="hidden-view absolute inset-0 bg-gray-50 z-[90] flex flex-col slide-up  overflow-hidden">
+            <div class="vx-wtop hdr-p">
+                <button onclick="tgCloseWatch()" class="vx-iconbtn" aria-label="Close"><i class="fa-solid fa-chevron-down"></i></button>
+                <h3 id="tgw-header">Now Playing</h3>
+                <span class="vx-wtop-sp" aria-hidden="true"></span>
+            </div>
+            <div class="vx-wmain no-scrollbar">
+                <div class="vx-wcol no-scrollbar">
+                    <div id="tg-player-container" class="w-full aspect-video bg-black relative shrink-0 transition-all duration-300"></div>
+                    <div class="vx-info">
+                        <div class="vx-crumb"><span id="tgw-ch">Channel</span></div>
+                        <h2 id="tgw-title" class="vx-title">Lecture</h2>
+                        <p id="tgw-note" class="tg-note"></p>
+                    </div>
                 </div>
             </div>
         </div>
@@ -18018,7 +18063,7 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     'student-directory-view', 'budget-manager-view', 'budget-track-view',
                     'budget-room-view', 'budget-room-detail-view', 'my-profile-view', 'exams-view', 'exam-calendar-view', 'challenge-view',
                     'alarms-view', 'quotes-view', 'auto-quotes-view', 'motivation-view',
-                    'nova-mentor-view', 'nova-research-view', 'nova-quiz-view', 'doubt-board-view'
+                    'nova-mentor-view', 'nova-research-view', 'nova-quiz-view', 'doubt-board-view', 'tg-lectures-view', 'tg-watch-view'
                 ];
 
                 // 1. Work out where we are going, then hide the other views.
@@ -18242,6 +18287,12 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                         if (typeof window.renderVideoFeed === 'function') {
                             window.renderVideoFeed();
                         }
+                        break;
+                    case 'tg-lectures':
+                        if (typeof window.tgOpen === 'function') window.tgOpen();
+                        break;
+                    case 'tg-watch':
+                        if (!window.__tgPlaying) { history.replaceState(null, '', '#tg-lectures'); window.handleHashChange(); return; }
                         break;
                     case 'alarms':
                         if (window.currentRole !== 'admin') { history.replaceState(null, '', '#student'); window.handleHashChange(); return; }
@@ -38601,7 +38652,7 @@ html.is-tablet.is-landscape .mw-game.mw-nopad .mw-pad{display:none}.mw-fin{displ
 #global-loader.gl-quick:not(.gl-out) #loader-content-wrapper{animation:glWrapIn .45s cubic-bezier(.16,1,.3,1) both}
 @keyframes glChIn2{0%{opacity:0;transform:translate3d(0,14px,0) scale(.8)}60%{opacity:1;transform:translate3d(0,-2px,0) scale(1.05)}100%{opacity:1;transform:none}}
 @media (prefers-reduced-motion:no-preference){#loader-text .gl-c{animation:glChIn2 .62s cubic-bezier(.16,1,.3,1) calc(var(--d0,0s) + var(--i,0)*24ms) backwards,glChWave 2.6s ease-in-out calc(var(--d0,0s) + .6s + var(--i,0)*85ms) infinite}}
-#video-hub-view .dk-meta span,#video-hub-view .dk-meta strong,#video-hub-view .dk-stats b,#video-hub-view .dk-stats small,#video-hub-view .dk-ring b{color:#fff!important}
+:is(#video-hub-view,#tg-lectures-view) .dk-meta span,:is(#video-hub-view,#tg-lectures-view) .dk-meta strong,:is(#video-hub-view,#tg-lectures-view) .dk-stats b,:is(#video-hub-view,#tg-lectures-view) .dk-stats small,:is(#video-hub-view,#tg-lectures-view) .dk-ring b{color:#fff!important}
 </style>
 <script>
 (function () {
@@ -38650,29 +38701,29 @@ document.addEventListener('DOMContentLoaded', function () { var d = document.get
 }
 </style>
 <style id="hub-theme-v2">/* ===== Hub headers: white, with each hub's own accent (Lecture Hub indigo, Material Hub teal) ===== */
-#materials-view .dk-hdr,#video-hub-view .dk-hdr{background:#fff!important;color:#0f172a;box-shadow:none!important}
-#materials-view .dk-hdr h2,#video-hub-view .dk-hdr h2{color:#0f172a}
-#materials-view .dk-hdr p.dk-sub{color:#0d9488}#video-hub-view .dk-hdr p.dk-sub{color:#dc2626}
+#materials-view .dk-hdr,:is(#video-hub-view,#tg-lectures-view) .dk-hdr{background:#fff!important;color:#0f172a;box-shadow:none!important}
+#materials-view .dk-hdr h2,:is(#video-hub-view,#tg-lectures-view) .dk-hdr h2{color:#0f172a}
+#materials-view .dk-hdr p.dk-sub{color:#0d9488}:is(#video-hub-view,#tg-lectures-view) .dk-hdr p.dk-sub{color:#dc2626}
 #materials-view .dk-btn{background:#f0fdfa;border:1px solid #99f6e4;color:#0f766e}
-#video-hub-view .dk-btn{background:#fef2f2;border:1px solid #fecaca;color:#dc2626}
+:is(#video-hub-view,#tg-lectures-view) .dk-btn{background:#fef2f2;border:1px solid #fecaca;color:#dc2626}
 /* Lecture Hub accent = red (list progress bars, hover, admin buttons follow the header) */
-#video-hub-view{--vx-b1:#dc2626;--vx-b2:#e11d48}
-#video-hub-view .vx-bar i{background:linear-gradient(90deg,#f87171,#dc2626)}
-#video-hub-view .vx-bar.ok i{background:linear-gradient(90deg,#10b981,#34d399)}
-#video-hub-view .vx-card:hover{border-color:#fecaca;box-shadow:none}
-#video-hub-view .vx-acts button{background:#fef2f2}
+:is(#video-hub-view,#tg-lectures-view){--vx-b1:#dc2626;--vx-b2:#e11d48}
+:is(#video-hub-view,#tg-lectures-view) .vx-bar i{background:linear-gradient(90deg,#f87171,#dc2626)}
+:is(#video-hub-view,#tg-lectures-view) .vx-bar.ok i{background:linear-gradient(90deg,#10b981,#34d399)}
+:is(#video-hub-view,#tg-lectures-view) .vx-card:hover{border-color:#fecaca;box-shadow:none}
+:is(#video-hub-view,#tg-lectures-view) .vx-acts button{background:#fef2f2}
 /* Lecture Hub progress card on the white header (same light-card language as the lecture cards) */
-#video-hub-view .lhp{color:#0f172a;background:#f5f6fb;border:1px solid #e6e8f2}
-#video-hub-view .lhp-label,#video-hub-view .lhp-note,#video-hub-view .lhp-pct small{color:#64748b}
-#video-hub-view .lhp-pct{color:#0f172a}
-#video-hub-view .lhp-track{background:#e3e6f3;box-shadow:inset 0 1px 2px rgba(15,23,42,.08)}
-#video-hub-view .lhp-fill{background:linear-gradient(90deg,#f87171,#dc2626)}
-#video-hub-view .lhp-track::after{background:repeating-linear-gradient(90deg,transparent 0,transparent calc(100%/var(--n,4) - 2px),#f5f6fb calc(100%/var(--n,4) - 2px),#f5f6fb calc(100%/var(--n,4)))}
-#video-hub-view .lhp-done .lhp-fill{background:linear-gradient(90deg,#10b981,#34d399)}
-#video-hub-view .lhp-done .lhp-pct,#video-hub-view .lhp-done .lhp-note{color:#059669}
-#video-hub-view .lhp-stats,#video-hub-view .lhp-stats>div{border-color:#e6e8f2}
-#video-hub-view .lhp-stats b{color:#0f172a}#video-hub-view .lhp-stats span{color:#64748b}
-#video-hub-view .dk-grid{display:block}
+:is(#video-hub-view,#tg-lectures-view) .lhp{color:#0f172a;background:#f5f6fb;border:1px solid #e6e8f2}
+:is(#video-hub-view,#tg-lectures-view) .lhp-label,:is(#video-hub-view,#tg-lectures-view) .lhp-note,:is(#video-hub-view,#tg-lectures-view) .lhp-pct small{color:#64748b}
+:is(#video-hub-view,#tg-lectures-view) .lhp-pct{color:#0f172a}
+:is(#video-hub-view,#tg-lectures-view) .lhp-track{background:#e3e6f3;box-shadow:inset 0 1px 2px rgba(15,23,42,.08)}
+:is(#video-hub-view,#tg-lectures-view) .lhp-fill{background:linear-gradient(90deg,#f87171,#dc2626)}
+:is(#video-hub-view,#tg-lectures-view) .lhp-track::after{background:repeating-linear-gradient(90deg,transparent 0,transparent calc(100%/var(--n,4) - 2px),#f5f6fb calc(100%/var(--n,4) - 2px),#f5f6fb calc(100%/var(--n,4)))}
+:is(#video-hub-view,#tg-lectures-view) .lhp-done .lhp-fill{background:linear-gradient(90deg,#10b981,#34d399)}
+:is(#video-hub-view,#tg-lectures-view) .lhp-done .lhp-pct,:is(#video-hub-view,#tg-lectures-view) .lhp-done .lhp-note{color:#059669}
+:is(#video-hub-view,#tg-lectures-view) .lhp-stats,:is(#video-hub-view,#tg-lectures-view) .lhp-stats>div{border-color:#e6e8f2}
+:is(#video-hub-view,#tg-lectures-view) .lhp-stats b{color:#0f172a}:is(#video-hub-view,#tg-lectures-view) .lhp-stats span{color:#64748b}
+:is(#video-hub-view,#tg-lectures-view) .dk-grid{display:block}
 #materials-view #mh-scroll{background:var(--vx-bg,#f5f6fb)!important}
 /* ===== Material Hub folder cards ===== */
 .mh-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
@@ -38805,7 +38856,7 @@ html:has(#peer-eval-room-modal:not(.hidden-view)) #nova-fab,html:has(#peer-eval-
 <style id="lhp-progress">/* ===== Lecture Hub: lecture progress =====
    Header card: one container, three zones - label + percentage, a bar with one notch per lecture, Done / Left / Total.
    Stacks on phones, sits side by side from 720px, compacts in short landscape. */
-#video-hub-view .dk-wrap{max-width:none}
+:is(#video-hub-view,#tg-lectures-view) .dk-wrap{max-width:none}
 .lhp{display:grid;gap:12px;padding:14px 16px;border-radius:20px;color:#fff;background:linear-gradient(135deg,rgba(255,255,255,.09),rgba(255,255,255,.03));border:1px solid rgba(255,255,255,.12)}
 .lhp-main{min-width:0}
 .lhp-top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
@@ -38870,7 +38921,7 @@ html:has(#peer-eval-room-modal:not(.hidden-view)) #nova-fab,html:has(#peer-eval-
     /* Dropdown sheet colour = colour of the screen it opened from. No theme found -> grey. */
     var GRAY = '#4b5563';
     var MAP = { 'materials-view': '#0f172a', 'material-upload-modal': '#0f172a', 'edit-material-modal': '#0f172a',
-        'video-hub-view': '#0f172a', 'video-upload-modal': '#0f172a', 'video-edit-modal': '#0f172a', 'math-workout-view': '#ea580c', 'math-setup-screen': '#ea580c',
+        'video-hub-view': '#0f172a', 'tg-lectures-view': '#0f172a', 'video-upload-modal': '#0f172a', 'video-edit-modal': '#0f172a', 'math-workout-view': '#ea580c', 'math-setup-screen': '#ea580c',
         'target-calc-view': '#4338ca', 'weekly-targets-view': '#0f766e', 'wt-add-modal': '#0f766e', 'syllabus-view': '#1e40af', 'syl-add-modal': '#1e40af',
         'notice-board-view': '#ca8a04', 'budget-room-view': '#059669', 'budget-add-modal': '#059669', 'budget-track-view': '#059669', 'al-modal': '#d97706' };
     function accent(c) {
@@ -38903,48 +38954,48 @@ html:has(#peer-eval-room-modal:not(.hidden-view)) #nova-fab,html:has(#peer-eval-
 })();
 </script>
 <style id="hub-ui-v3">/* Material Hub + Lecture Hub UI v3 (white): clean white headers, white cards, neutral slate accents. No red / green / teal. transform + opacity animations only. */
-:is(#materials-view,#video-hub-view){--hs:rgba(15,23,42,.28);--ink:#0f172a;--mut:#64748b;--ln:#e8ecf4}
-:is(#materials-view,#video-hub-view) .dk-hdr{background:#fff!important;color:var(--ink)!important;border-radius:0 0 28px 28px!important;border-bottom:1px solid var(--ln)!important;box-shadow:none!important}
-:is(#materials-view,#video-hub-view) .dk-hdr h2{color:var(--ink)!important;font-weight:900;letter-spacing:-.015em;text-shadow:none}
-:is(#materials-view,#video-hub-view) .dk-hdr p.dk-sub{color:var(--mut)!important;font-weight:800}
-:is(#materials-view,#video-hub-view) .dk-btn{background:#f1f5f9!important;border:1px solid #e2e8f0!important;color:var(--ink)!important;border-radius:14px;box-shadow:inset 0 1px 0 #fff;transition:transform .15s cubic-bezier(.22,1,.36,1),background .2s;touch-action:manipulation}
-:is(#materials-view,#video-hub-view) .dk-btn:active{transform:scale(.88);background:#e2e8f0!important}
-#materials-view #mh-scroll,#video-hub-view .vx-scroll{background:#f4f6fb!important;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;scroll-behavior:auto}
+:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)){--hs:rgba(15,23,42,.28);--ink:#0f172a;--mut:#64748b;--ln:#e8ecf4}
+:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) .dk-hdr{background:#fff!important;color:var(--ink)!important;border-radius:0 0 28px 28px!important;border-bottom:1px solid var(--ln)!important;box-shadow:none!important}
+:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) .dk-hdr h2{color:var(--ink)!important;font-weight:900;letter-spacing:-.015em;text-shadow:none}
+:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) .dk-hdr p.dk-sub{color:var(--mut)!important;font-weight:800}
+:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) .dk-btn{background:#f1f5f9!important;border:1px solid #e2e8f0!important;color:var(--ink)!important;border-radius:14px;box-shadow:inset 0 1px 0 #fff;transition:transform .15s cubic-bezier(.22,1,.36,1),background .2s;touch-action:manipulation}
+:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) .dk-btn:active{transform:scale(.88);background:#e2e8f0!important}
+#materials-view #mh-scroll,:is(#video-hub-view,#tg-lectures-view) .vx-scroll{background:#f4f6fb!important;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;scroll-behavior:auto}
 /* folder / subject / topic cards: white */
-:is(#materials-view .mh-fold,#video-hub-view .vx-card){border-radius:22px!important;border:1px solid var(--ln)!important;background:#fff!important;box-shadow:0 1px 2px rgba(15,23,42,.04)!important;
+:is(#materials-view .mh-fold,:is(#video-hub-view,#tg-lectures-view) .vx-card){border-radius:22px!important;border:1px solid var(--ln)!important;background:#fff!important;box-shadow:0 1px 2px rgba(15,23,42,.04)!important;
   animation-name:hubRise;animation-duration:.46s;animation-timing-function:cubic-bezier(.22,1,.36,1);animation-fill-mode:backwards;transition:transform .2s cubic-bezier(.22,1,.36,1),box-shadow .2s,border-color .2s;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-:is(#materials-view .mh-fold,#video-hub-view .vx-card):active{transform:scale(.965)!important}
+:is(#materials-view .mh-fold,:is(#video-hub-view,#tg-lectures-view) .vx-card):active{transform:scale(.965)!important}
 @keyframes hubRise{from{opacity:0;transform:translate3d(0,14px,0) scale(.97)}to{opacity:1;transform:none}}
-@media (hover:hover){:is(#materials-view .mh-fold,#video-hub-view .vx-card):hover{transform:translateY(-3px)!important;border-color:#cbd5e1!important;box-shadow:none!important}}
-@media (hover:none){:is(#materials-view .mh-fold,#video-hub-view .vx-card):hover{transform:none}}
+@media (hover:hover){:is(#materials-view .mh-fold,:is(#video-hub-view,#tg-lectures-view) .vx-card):hover{transform:translateY(-3px)!important;border-color:#cbd5e1!important;box-shadow:none!important}}
+@media (hover:none){:is(#materials-view .mh-fold,:is(#video-hub-view,#tg-lectures-view) .vx-card):hover{transform:none}}
 /* icon tiles + labels: neutral */
-#materials-view .mh-ic,#video-hub-view .vx-ic{background:#f1f5f9!important;color:var(--ink)!important;border:1px solid #e2e8f0;border-radius:16px;box-shadow:inset 0 1px 0 #fff}
+#materials-view .mh-ic,:is(#video-hub-view,#tg-lectures-view) .vx-ic{background:#f1f5f9!important;color:var(--ink)!important;border:1px solid #e2e8f0;border-radius:16px;box-shadow:inset 0 1px 0 #fff}
 #materials-view .mh-fold .mh-meta b{color:var(--ink)}
 #materials-view .mh-pend{background:var(--ink);border-color:#fff}
 /* notes cards + lecture rows */
 #materials-view .mh-card{background:#fff!important;border-radius:22px!important;border-color:var(--ln)!important;box-shadow:none!important;animation:hubRise .4s cubic-bezier(.22,1,.36,1) backwards}
 #materials-view .mh-files>div{border-radius:14px;background:#f8fafc;border-color:var(--ln)}
 #materials-view .mh-files button{touch-action:manipulation;transition:transform .15s}#materials-view .mh-files button:active{transform:scale(.92)}
-#video-hub-view .vx-lec{background:#fff;border-radius:18px;border-color:var(--ln);box-shadow:none;content-visibility:auto;contain-intrinsic-size:auto 84px;touch-action:manipulation;transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .2s,border-color .2s}
-#video-hub-view .vx-lec.done{background:#f8fafc;border-color:#cbd5e1}
-#video-hub-view .vx-lec:active{transform:scale(.985)}
-#video-hub-view .vx-th{border-radius:13px;box-shadow:0 8px 16px -10px rgba(15,23,42,.6)}
-#video-hub-view .vx-th .ck{background:rgba(15,23,42,.62)}
-#video-hub-view .vx-acts button{background:#f1f5f9}
+:is(#video-hub-view,#tg-lectures-view) .vx-lec{background:#fff;border-radius:18px;border-color:var(--ln);box-shadow:none;content-visibility:auto;contain-intrinsic-size:auto 84px;touch-action:manipulation;transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .2s,border-color .2s}
+:is(#video-hub-view,#tg-lectures-view) .vx-lec.done{background:#f8fafc;border-color:#cbd5e1}
+:is(#video-hub-view,#tg-lectures-view) .vx-lec:active{transform:scale(.985)}
+:is(#video-hub-view,#tg-lectures-view) .vx-th{border-radius:13px;box-shadow:0 8px 16px -10px rgba(15,23,42,.6)}
+:is(#video-hub-view,#tg-lectures-view) .vx-th .ck{background:rgba(15,23,42,.62)}
+:is(#video-hub-view,#tg-lectures-view) .vx-acts button{background:#f1f5f9}
 /* progress: slate, no red / green */
-#video-hub-view .vx-bar,#video-hub-view .lhp-track{height:7px;background:#e9edf5}
-#video-hub-view :is(.vx-bar i,.vx-bar.ok i,.lhp-fill,.lhp-done .lhp-fill){background:linear-gradient(90deg,#64748b,#0f172a)!important;transition:width .6s cubic-bezier(.22,1,.36,1)}
-#video-hub-view :is(.lhp-done .lhp-pct,.lhp-done .lhp-note){color:var(--ink)!important}
-#video-hub-view .lhp{background:#fff;border:1px solid var(--ln)}
+:is(#video-hub-view,#tg-lectures-view) .vx-bar,:is(#video-hub-view,#tg-lectures-view) .lhp-track{height:7px;background:#e9edf5}
+:is(#video-hub-view,#tg-lectures-view) :is(.vx-bar i,.vx-bar.ok i,.lhp-fill,.lhp-done .lhp-fill){background:linear-gradient(90deg,#64748b,#0f172a)!important;transition:width .6s cubic-bezier(.22,1,.36,1)}
+:is(#video-hub-view,#tg-lectures-view) :is(.lhp-done .lhp-pct,.lhp-done .lhp-note){color:var(--ink)!important}
+:is(#video-hub-view,#tg-lectures-view) .lhp{background:#fff;border:1px solid var(--ln)}
 /* upload / edit popups: neutral accent */
 :is(#material-upload-modal,#edit-material-modal,#video-upload-modal,#video-edit-modal){--pa:#0f172a;--pg1:#334155;--pg2:#0f172a;--pt:#f8fafc;--pb:#e2e8f0}
 .mh-custom-in:focus{border-color:#0f172a}
-:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="bg-red-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="bg-rose-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="bg-green-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="bg-emerald-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="bg-teal-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="bg-lime-"]{background:#f1f5f9!important;background-image:none!important;color:#0f172a!important}
-:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="text-red-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="text-rose-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="text-green-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="text-emerald-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="text-teal-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="text-lime-"]{color:#334155!important}
-:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="border-red-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="border-rose-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="border-green-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="border-emerald-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="border-teal-"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="border-lime-"]{border-color:#e2e8f0!important}
-:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="from-red"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="from-rose"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="from-green"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="from-emerald"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="from-teal"],:is(#materials-view,#video-hub-view) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="from-lime"]{background-image:none!important;background:#f1f5f9!important;color:#0f172a!important}
-#materials-view .mh-fold:nth-child(1),#video-hub-view .vx-card:nth-child(1){animation-delay:66ms}#materials-view .mh-fold:nth-child(2),#video-hub-view .vx-card:nth-child(2){animation-delay:102ms}#materials-view .mh-fold:nth-child(3),#video-hub-view .vx-card:nth-child(3){animation-delay:138ms}#materials-view .mh-fold:nth-child(4),#video-hub-view .vx-card:nth-child(4){animation-delay:174ms}#materials-view .mh-fold:nth-child(5),#video-hub-view .vx-card:nth-child(5){animation-delay:210ms}#materials-view .mh-fold:nth-child(6),#video-hub-view .vx-card:nth-child(6){animation-delay:246ms}#materials-view .mh-fold:nth-child(7),#video-hub-view .vx-card:nth-child(7){animation-delay:282ms}#materials-view .mh-fold:nth-child(8),#video-hub-view .vx-card:nth-child(8){animation-delay:318ms}#materials-view .mh-fold:nth-child(9),#video-hub-view .vx-card:nth-child(9){animation-delay:354ms}#materials-view .mh-fold:nth-child(10),#video-hub-view .vx-card:nth-child(10){animation-delay:390ms}
-@media (prefers-reduced-motion:reduce){:is(#materials-view .mh-fold,#video-hub-view .vx-card,#materials-view .mh-card){animation:none!important}}
+:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="bg-red-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="bg-rose-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="bg-green-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="bg-emerald-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="bg-teal-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="bg-lime-"]{background:#f1f5f9!important;background-image:none!important;color:#0f172a!important}
+:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="text-red-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="text-rose-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="text-green-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="text-emerald-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="text-teal-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="text-lime-"]{color:#334155!important}
+:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="border-red-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="border-rose-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="border-green-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="border-emerald-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="border-teal-"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="border-lime-"]{border-color:#e2e8f0!important}
+:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="from-red"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="from-rose"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="from-green"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="from-emerald"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="from-teal"],:is(#materials-view,:is(#video-hub-view,#tg-lectures-view)) :is(.mh-card,.mh-fold,.vx-card,.vx-lec,.lhp) [class*="from-lime"]{background-image:none!important;background:#f1f5f9!important;color:#0f172a!important}
+#materials-view .mh-fold:nth-child(1),:is(#video-hub-view,#tg-lectures-view) .vx-card:nth-child(1){animation-delay:66ms}#materials-view .mh-fold:nth-child(2),:is(#video-hub-view,#tg-lectures-view) .vx-card:nth-child(2){animation-delay:102ms}#materials-view .mh-fold:nth-child(3),:is(#video-hub-view,#tg-lectures-view) .vx-card:nth-child(3){animation-delay:138ms}#materials-view .mh-fold:nth-child(4),:is(#video-hub-view,#tg-lectures-view) .vx-card:nth-child(4){animation-delay:174ms}#materials-view .mh-fold:nth-child(5),:is(#video-hub-view,#tg-lectures-view) .vx-card:nth-child(5){animation-delay:210ms}#materials-view .mh-fold:nth-child(6),:is(#video-hub-view,#tg-lectures-view) .vx-card:nth-child(6){animation-delay:246ms}#materials-view .mh-fold:nth-child(7),:is(#video-hub-view,#tg-lectures-view) .vx-card:nth-child(7){animation-delay:282ms}#materials-view .mh-fold:nth-child(8),:is(#video-hub-view,#tg-lectures-view) .vx-card:nth-child(8){animation-delay:318ms}#materials-view .mh-fold:nth-child(9),:is(#video-hub-view,#tg-lectures-view) .vx-card:nth-child(9){animation-delay:354ms}#materials-view .mh-fold:nth-child(10),:is(#video-hub-view,#tg-lectures-view) .vx-card:nth-child(10){animation-delay:390ms}
+@media (prefers-reduced-motion:reduce){:is(#materials-view .mh-fold,:is(#video-hub-view,#tg-lectures-view) .vx-card,#materials-view .mh-card){animation:none!important}}
 </style>
 <script id="mpf-inview">
 (function(){
@@ -49013,21 +49064,21 @@ html.bn-on.bn-fab #rt-join{bottom:calc(var(--bn-h) + 40px)!important}
 </style>
 <style id="exama-pip-css">/* 2026-11-27: while the lecture video is full screen, everything else is switched off (no layout cost = no lag when the screen turns) */
 .exama-vfs-hide{display:none!important}
-html.exama-vfs #video-watch-view .vx-wtop,html.exama-vfs #video-watch-view .vx-info,html.exama-vfs #video-watch-view .vx-side{display:none!important}
-html.exama-vfs #video-watch-view,html.exama-vfs #video-watch-view .vx-wmain,html.exama-vfs #video-watch-view .vx-wcol{overflow:hidden!important}
+html.exama-vfs :is(#video-watch-view,#tg-watch-view) .vx-wtop,html.exama-vfs :is(#video-watch-view,#tg-watch-view) .vx-info,html.exama-vfs :is(#video-watch-view,#tg-watch-view) .vx-side{display:none!important}
+html.exama-vfs :is(#video-watch-view,#tg-watch-view),html.exama-vfs :is(#video-watch-view,#tg-watch-view) .vx-wmain,html.exama-vfs :is(#video-watch-view,#tg-watch-view) .vx-wcol{overflow:hidden!important}
 /* 2026-11-27: lecture player header = [close] [title always centred] [empty spacer]. Full screen and Pop out live in the player's own control bar. */
-#video-watch-view .vx-wtop{display:grid!important;grid-template-columns:40px minmax(0,1fr) 40px;align-items:center;column-gap:12px}
-#video-watch-view .vx-wtop h3{grid-column:2;flex:none;min-width:0;text-align:center}
-#video-watch-view .vx-wtop .vx-wtop-sp{grid-column:3;width:40px;height:40px;display:block}
+:is(#video-watch-view,#tg-watch-view) .vx-wtop{display:grid!important;grid-template-columns:40px minmax(0,1fr) 40px;align-items:center;column-gap:12px}
+:is(#video-watch-view,#tg-watch-view) .vx-wtop h3{grid-column:2;flex:none;min-width:0;text-align:center}
+:is(#video-watch-view,#tg-watch-view) .vx-wtop .vx-wtop-sp{grid-column:3;width:40px;height:40px;display:block}
 /* the player's own Pop out button (added by script exama-pip, app only) */
 .video-js .vjs-exama-pip{cursor:pointer;flex:none;width:4em;display:flex;align-items:center;justify-content:center;color:#fff;background:none;border:0;padding:0;outline:0}
 .video-js .vjs-exama-pip svg{width:1.6em;height:1.6em;fill:currentColor;display:block;pointer-events:none}
 .video-js .vjs-exama-pip:active{opacity:.6}
 html.exama-pip-ok .video-js .vjs-picture-in-picture-control{display:none!important}
 /* 2026-11-25: Lecture Hub video Pop out (Picture-in-Picture, app only). Only active while the html element has the class exama-in-pip (set by script exama-pip). */
-html.exama-in-pip #video-watch-view{position:fixed!important;inset:0!important;z-index:2147483000!important;transform:none!important;animation:none!important;transition:none!important;background:#000!important}
-html.exama-in-pip #video-watch-view .vx-wtop,html.exama-in-pip #video-watch-view .vx-info,html.exama-in-pip #video-watch-view .vx-side{display:none!important}
-html.exama-in-pip #video-watch-view .vx-wmain,html.exama-in-pip #video-watch-view .vx-wcol{display:block!important;position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-height:none!important;padding:0!important;margin:0!important;overflow:hidden!important;background:#000!important}
+html.exama-in-pip :is(#video-watch-view,#tg-watch-view){position:fixed!important;inset:0!important;z-index:2147483000!important;transform:none!important;animation:none!important;transition:none!important;background:#000!important}
+html.exama-in-pip :is(#video-watch-view,#tg-watch-view) .vx-wtop,html.exama-in-pip :is(#video-watch-view,#tg-watch-view) .vx-info,html.exama-in-pip :is(#video-watch-view,#tg-watch-view) .vx-side{display:none!important}
+html.exama-in-pip :is(#video-watch-view,#tg-watch-view) .vx-wmain,html.exama-in-pip :is(#video-watch-view,#tg-watch-view) .vx-wcol{display:block!important;position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-height:none!important;padding:0!important;margin:0!important;overflow:hidden!important;background:#000!important}
 html.exama-in-pip #native-player-container{position:absolute!important;inset:0!important;top:0!important;left:0!important;width:100%!important;height:100%!important;max-height:none!important;aspect-ratio:auto!important;transform:none!important;margin:0!important;border-radius:0!important;background:#000!important}
 html.exama-in-pip #native-player-container .vjs-control-bar,html.exama-in-pip #native-player-container .vjs-big-play-button{display:none!important}
 html.exama-in-pip #bn{display:none!important}
@@ -51525,6 +51576,412 @@ html.exk-anim .app-frame{animation-play-state:paused!important}
     }
   };
 })();
+</script>
+<style id="tg-css">/* Telegram Lectures (extra bits only; the look comes from the Lecture Hub vx-* / dk-* styles, copied to these views by :is() selectors) */
+#tg-lectures-view .tg-card{position:relative}
+#tg-lectures-view .tg-pen{position:absolute;top:10px;right:10px;width:30px;height:30px;border-radius:9px;background:#f1f5f9;color:#64748b;display:grid;place-items:center;font-size:.72rem;border:0}
+#tg-lectures-view .tg-orig{display:block;font-size:11px;color:#94a3b8;margin-top:1px;word-break:break-word}
+#tg-lectures-view .tg-tag{display:inline-block;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:99px;background:#f1f5f9;color:#64748b;margin-left:4px}
+#tg-lectures-view .tg-tag.lock{background:#fff7ed;color:#c2410c}#tg-lectures-view .tg-tag.no{background:#fef2f2;color:#dc2626}
+#tg-lectures-view .tg-tools{display:flex;gap:8px;margin-bottom:12px}
+#tg-lectures-view .tg-tools input{flex:1;min-width:0;border:1px solid #e8ecf4;background:#fff;border-radius:12px;padding:10px 12px;font:inherit;font-size:14px}
+#tg-lectures-view .tg-tools button,#tg-lectures-view .tg-more{border:1px solid #e8ecf4;background:#fff;border-radius:12px;padding:9px 16px;font-weight:700;font-size:13px;color:#0f172a}
+#tg-lectures-view .tg-more{display:block;margin:14px auto 0}
+#tg-lectures-view .tg-empty{text-align:center;padding:36px 14px;color:#64748b;font-size:14px}
+#tg-lectures-view .tg-empty .go{margin-top:14px;background:#dc2626;color:#fff;border:0;border-radius:12px;padding:11px 22px;font-weight:800}
+#tg-lectures-view .tg-empty pre{white-space:pre-wrap;word-break:break-all;text-align:left;font-size:11px;background:#f1f5f9;border-radius:10px;padding:8px;margin-top:10px}
+#tg-lectures-view .tg-rs{position:absolute;left:0;bottom:0;height:3px;background:#dc2626}
+#tg-lectures-view .vx-th{position:relative;overflow:hidden}
+#tg-lectures-view .tg-list{display:grid;gap:8px}
+@media(min-width:900px){#tg-lectures-view .tg-list{grid-template-columns:1fr 1fr}}
+#tg-sheet{position:absolute;inset:0;background:rgba(15,23,42,.45);z-index:50;display:none;align-items:flex-end;justify-content:center}
+#tg-sheet.on{display:flex}
+#tg-sheet .tg-sheet-box{background:#fff;width:100%;max-width:440px;border-radius:24px 24px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom,0px))}
+@media(min-width:640px){#tg-sheet{align-items:center}#tg-sheet .tg-sheet-box{border-radius:24px}}
+#tg-sheet h3{margin:0 0 4px;font-size:18px;font-weight:800;color:#0f172a}#tg-sheet p{margin:0 0 12px;color:#64748b;font-size:13px}
+#tg-sheet input{width:100%;border:1px solid #e8ecf4;border-radius:12px;padding:12px;font-size:16px;color:#0f172a;background:#fff}
+#tg-sheet .tg-sh-e{color:#dc2626;font-size:12.5px;min-height:18px;margin-top:6px}
+#tg-sheet .tg-sh-note{font-size:11.5px;color:#64748b;background:#f1f5f9;border-radius:10px;padding:8px 10px;margin-top:8px}
+#tg-sheet .tg-sh-row{display:flex;gap:10px;margin-top:12px}
+#tg-sheet .tg-sh-row button{flex:1;border-radius:12px;padding:12px;font-weight:800;border:1px solid #e8ecf4;background:#fff;color:#0f172a}
+#tg-sheet .tg-sh-row .ok{background:#dc2626;border-color:#dc2626;color:#fff}
+#tg-watch-view .tg-note{font-size:12.5px;color:#c2410c;margin:6px 0 0}
+#tg-watch-view .tg-dl{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#fff;font-size:13px;padding:20px;text-align:center}
+#tg-watch-view .tg-bar{width:70%;max-width:320px;height:8px;border-radius:99px;background:rgba(255,255,255,.18);overflow:hidden}
+#tg-watch-view .tg-bar i{display:block;height:100%;width:0;background:#f87171;transition:width .2s}
+#tg-lectures-view .tg-adm{align-items:center;gap:8px}
+#tg-lectures-view .tg-adm.off{opacity:.55}
+#tg-lectures-view .tg-act{display:flex;gap:4px;flex:none}
+#tg-lectures-view .tg-act button{width:32px;height:32px;border-radius:9px;border:1px solid #e8ecf4;background:#fff;color:#475569;font-size:.7rem}
+#tg-lectures-view .tg-act button[data-a=rm]{color:#dc2626}
+</style>
+<script type="module" id="tg-lectures-js">
+/* ===== TELEGRAM LECTURES. Separate section: does not use videosDB, playVideo, the offline engine or the lecture progress code. =====
+   TG_API: created by the owner at my.telegram.org. These two values are visible to anyone who opens this file.
+   The Telegram login (session) is kept ONLY in this device's localStorage (exama_tg_sess_<mobile>). It is never sent to Firebase and never logged. */
+const TG_API = { id: 34147211, hash: '14ba69d3eeb3755f5cf5a404bc084986' };
+const TG_FALLBACK = [{ ref: 'RBE_S', title: 'RBE_S', label: '' }];   /* used until channels exist in Firestore tg_channels */
+const TG_LIBS = ['https://esm.sh/telegram@2.26.22?bundle', 'https://esm.sh/telegram@2?bundle', 'https://cdn.jsdelivr.net/npm/telegram@2.26.22/+esm'];
+const W = window, $ = id => document.getElementById(id), esc = x => W.escHtml(x);
+const mob = () => String(W.loggedInMobile || 'anon');
+const key = n => 'exama_tg_' + n + '_' + mob();
+const jget = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
+const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
+const fmtDur = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+const fmtSize = b => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : (b / 1048576).toFixed(b >= 1e7 ? 0 : 1) + ' MB';
+const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, r) => setTimeout(() => r(new Error(msg)), ms))]);
+const T = { mob: null, lib: null, client: null, chans: [], ch: null, items: [], order: 'new', q: '', done: false, busy: false, tok: 0, play: null, err: '' };
+const C = () => $('tg-dynamic-container');
+const hasSess = () => !!localStorage.getItem(key('sess'));
+
+function friendly(e) {
+  const m = String((e && (e.errorMessage || e.message)) || e);
+  if (!navigator.onLine) return 'No internet connection. Check your network and try again.';
+  if (/SESSION_REVOKED|AUTH_KEY_UNREGISTERED|AUTH_KEY_DUPLICATED|USER_DEACTIVATED/.test(m)) return 'Your Telegram login expired. Please log in again.';
+  if (/CHANNEL_PRIVATE|CHANNEL_INVALID|CHAT_ADMIN_REQUIRED/.test(m)) return 'You do not have access to this channel any more. Join it in Telegram.';
+  if (/FILE_REFERENCE|MEDIA_EMPTY|MESSAGE_ID_INVALID/.test(m)) return 'This video is not available any more.';
+  if (/PHONE_CODE_INVALID/.test(m)) return 'That code is wrong. Try again.';
+  if (/PHONE_CODE_EXPIRED/.test(m)) return 'That code expired. Start the login again.';
+  if (/PASSWORD_HASH_INVALID/.test(m)) return 'Wrong 2-step password.';
+  if (/PHONE_NUMBER_INVALID/.test(m)) return 'This phone number is not valid. Use the country code, e.g. +91.';
+  if (/FLOOD/.test(m)) return 'Telegram says too many tries. Wait a while and try again.';
+  if (/USERNAME_NOT_OCCUPIED|USERNAME_INVALID/.test(m)) return 'This channel was not found.';
+  if (/CANCEL/.test(m)) return 'Login cancelled.';
+  return m.slice(0, 140);
+}
+function checkDead(e) {   /* Telegram ended this login: wipe it so the student can log in again */
+  if (!/SESSION_REVOKED|AUTH_KEY_UNREGISTERED|AUTH_KEY_DUPLICATED|USER_DEACTIVATED/.test(String((e && (e.errorMessage || e.message)) || e))) return false;
+  try { localStorage.removeItem(key('sess')); } catch (x) { } T.chans = []; return true;
+}
+function freeThumbs() { T.items.forEach(it => { if (it.thumb) { try { URL.revokeObjectURL(it.thumb); } catch (e) { } it.thumb = ''; } }); }
+function head(t, s) {
+  $('tg-header-title').textContent = t; $('tg-header-subtitle').textContent = s;
+  $('tg-btn-logout').classList.toggle('hidden', !(hasSess() && T.client && !T.ch && !T.adm));
+  $('tg-btn-admin').classList.toggle('hidden', !(W.currentRole === 'admin' && !T.ch && !T.adm));
+}
+function say(html) { C().innerHTML = '<div class="tg-empty">' + html + '</div>'; }
+const logs = [];
+function capture() {   /* remember the first GramJS console messages so a failure screen can show the real cause (no user input is ever logged) */
+  if (W.__tgCap) return; W.__tgCap = 1;
+  for (const k of ['error', 'warn']) { const o = console[k]; console[k] = function (...a) { try { if (logs.length < 6) logs.push(a.map(x => String((x && x.message) || x)).join(' ').slice(0, 160)); } catch (e) { } return o.apply(this, a); }; }
+}
+async function wsTest() {
+  const one = h => new Promise(res => {
+    let done = false, w; const fin = r => { if (!done) { done = true; try { w.close(); } catch (e) { } res(h + ': ' + r); } };
+    try { w = new WebSocket('wss://' + h + '.web.telegram.org/apiws', 'binary'); } catch (e) { return fin('cannot start'); }
+    w.onopen = () => fin('OK'); w.onerror = () => fin('blocked'); setTimeout(() => fin('no answer'), 6000);
+  });
+  return Promise.all(['pluto', 'venus', 'aurora', 'vesta', 'flora'].map(one));
+}
+function fail(e, again) {
+  const raw = String((e && (e.errorMessage || e.message)) || e).slice(0, 200);
+  C().innerHTML = '<div class="tg-empty"><b style="color:#dc2626">' + esc(friendly(e)) + '</b><pre id="tg-det">Details for support: ' + esc(raw) + (logs.length ? '\nConsole: ' + esc(logs.join(' | ')) : '') + '\nPage: ' + esc(location.protocol + '//' + location.host) + '</pre><button class="go" id="tg-again">Try again</button></div>';
+  $('tg-again').onclick = again;
+  if (/TIMEOUT|connect|reach|network|socket/i.test(raw)) (async () => {
+    const r = await wsTest(), ok = r.filter(x => /OK$/.test(x)).length, d = $('tg-det');
+    if (d) d.textContent += '\nServer test (' + ok + ' of 5 reachable): ' + r.join(', ') + (ok === 0 ? '\nYour network blocks Telegram. Turn off any VPN, or try mobile data.' : '');
+  })();
+}
+
+/* ---------- one sheet for login steps and rename ---------- */
+let askRes = null;
+function ask(o) {
+  return new Promise(res => {
+    $('tg-sh-t').textContent = o.title; $('tg-sh-p').textContent = o.text || '';
+    const i = $('tg-sh-in'); i.type = o.type || 'text'; i.placeholder = o.ph || ''; i.value = o.value || '';
+    i.maxLength = o.max || 100; i.inputMode = o.mode || ''; i.autocomplete = o.ac || 'off';
+    $('tg-sh-ok').textContent = o.ok || 'Next'; $('tg-sh-note').style.display = o.note ? 'block' : 'none';
+    $('tg-sh-e').textContent = T.err; T.err = '';
+    $('tg-sheet').classList.add('on'); askRes = res; setTimeout(() => i.focus(), 80);
+  });
+}
+function closeAsk(v) { const r = askRes; askRes = null; $('tg-sheet').classList.remove('on'); $('tg-sh-in').value = ''; if (r) r(v); }
+$('tg-sh-ok').onclick = () => closeAsk($('tg-sh-in').value);
+$('tg-sh-no').onclick = () => closeAsk(null);
+$('tg-sh-in').onkeydown = e => { if (e.key === 'Enter') closeAsk($('tg-sh-in').value); };
+const need = async o => { const v = await ask(o); if (v == null) throw new Error('CANCEL'); return v.trim(); };
+
+/* ---------- Telegram library (GramJS) ---------- */
+async function ensureGlobals() {   /* GramJS expects Node-style Buffer / global / process */
+  if (typeof W.global === 'undefined') W.global = W;
+  if (typeof W.process === 'undefined') W.process = { env: {}, browser: true, version: '', versions: {}, nextTick: (f, ...a) => setTimeout(() => f(...a), 0), cwd: () => '/' };
+  if (typeof W.Buffer !== 'undefined') return;
+  let err = '';
+  for (const u of ['https://esm.sh/buffer@6.0.3', 'https://cdn.jsdelivr.net/npm/buffer@6.0.3/+esm']) {
+    try { const b = await import(u); const B = b.Buffer || (b.default && b.default.Buffer); if (B) { W.Buffer = B; return; } } catch (e) { err = String(e && e.message || e).slice(0, 80); }
+  }
+  throw new Error('Could not load the Buffer helper (' + err + ').');
+}
+async function loadLib() {
+  if (T.lib) return T.lib;
+  await ensureGlobals();
+  try {   /* the working crypto helper comes from the import map in <head>: check it is active */
+    const cm = await import('https://esm.sh/node/crypto.mjs');
+    if (await cm.createHash('sha1').update('abc').digest('hex') !== 'a9993e364706816aba3e25717850c26c9cd0d89d') throw new Error('bad hash result');
+    if (cm.pbkdf2Sync('password', 'salt', 2, 64, 'sha512').toString('hex').slice(0, 32) !== 'e1d9c16aa681708a45f5c7c4e215ceb6') throw new Error('bad password-hash result');
+  } catch (e) { throw new Error('Crypto helper is not active: ' + String(e && e.message || e).slice(0, 120)); }
+  let last = '';
+  for (const u of TG_LIBS) {
+    try {
+      const m = await import(u), L = (m && m.TelegramClient) ? m : (m && m.default && m.default.TelegramClient ? m.default : null);
+      if (L && L.Api && L.sessions) return T.lib = L;
+      last = 'unexpected library shape';
+    } catch (e) { last = String(e && e.message || e).slice(0, 100); }
+  }
+  throw new Error('Could not load the Telegram library (' + last + '). Check your internet and try again.');
+}
+async function getClient() {
+  if (T.client) return T.client;
+  const L = await loadLib();
+  T.client = new L.TelegramClient(new L.sessions.StringSession(localStorage.getItem(key('sess')) || ''), TG_API.id, TG_API.hash,
+    { connectionRetries: 4, useWSS: W.__tgWss !== false, deviceModel: 'EXAMA Lectures', appVersion: '1.0' });
+  return T.client;
+}
+async function drop() { try { if (T.client) await T.client.disconnect(); } catch (e) { } T.client = null; }
+
+async function doLogin() {
+  capture(); logs.length = 0;
+  say('<b style="color:#0f172a">Connecting to Telegram...</b><br>This can take up to 25 seconds.');
+  try {
+    const c = await getClient();
+    await withTimeout(c.connect(), 25000, 'TIMEOUT: could not reach Telegram in 25 seconds. A VPN, firewall or blocked network may stop it.');
+    say('<b style="color:#0f172a">Connected. Follow the steps on screen.</b>');
+    await c.start({
+      phoneNumber: () => need({ title: 'Log in with Telegram', text: 'Enter your phone number with the country code.', ph: '+91 98765 43210', type: 'tel', mode: 'tel', note: 1 }),
+      phoneCode: () => need({ title: 'Enter the code', text: 'Telegram sent a code to your Telegram app (or SMS).', ph: 'Code', mode: 'numeric', ac: 'one-time-code' }),
+      password: () => need({ title: '2-step password', text: 'Enter your Telegram 2-step password.', type: 'password', ph: 'Password' }),
+      onError: e => { T.err = friendly(e); return /CANCEL|FLOOD|BANNED/.test(String(e && e.message || e)); }   /* never log codes or passwords */
+    });
+    localStorage.setItem(key('sess'), c.session.save());
+    await loadChannels();
+  } catch (e) {
+    if (/CANCEL/.test(String(e && e.message))) { await drop(); return renderGrid(); }
+    if (/TIMEOUT/.test(String(e && e.message)) && !W.__tgTried && location.protocol !== 'https:') { W.__tgTried = true; W.__tgWss = false; await drop(); return doLogin(); }
+    W.__tgTried = false; W.__tgWss = true; await drop(); fail(e, doLogin);
+  }
+}
+async function connectSaved() {
+  capture(); logs.length = 0;
+  say('<b style="color:#0f172a">Connecting...</b>');
+  try {
+    const c = await getClient(); await withTimeout(c.connect(), 25000, 'TIMEOUT: could not reach Telegram in 25 seconds.');
+    if (await c.checkAuthorization()) await loadChannels(); else { localStorage.removeItem(key('sess')); await drop(); renderGrid(); }
+  } catch (e) { const dead = checkDead(e); await drop(); if (dead) return renderGrid(); fail(e, connectSaved); }
+}
+W.tgLogout = async function () {
+  if (!(await W.showCustomConfirm('Log out of Telegram', 'This removes your Telegram login from this device.', 'Log out', 'Cancel', 'warning'))) return;
+  try { if (T.client) await T.client.invoke(new T.lib.Api.auth.LogOut()); } catch (e) { }
+  await drop(); localStorage.removeItem(key('sess')); T.chans = []; T.ch = null; renderGrid();
+};
+
+/* ---------- approved channels (Firestore tg_channels), then only the ones this student can reach ---------- */
+async function approved() {
+  try {
+    const A = await import('https://www.gstatic.com/firebasejs/10.5.0/firebase-app.js'), F = await import('https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js');
+    const snap = await F.getDocs(F.collection(F.getFirestore(A.getApp()), W.getCollectionName('tg_channels')));
+    const L = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(x => x.enabled !== false).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    if (snap.size) return L.map(x => ({ ref: x.ref || x.channelId || x.id, title: x.title || '', label: x.label || '' }));
+  } catch (e) { }
+  return TG_FALLBACK;
+}
+const labels = () => jget(key('lbl'), {});
+const chLabel = ch => labels()[ch.id] || ch.official || ch.title;
+async function loadChannels() {
+  say('<b style="color:#0f172a">Loading channels...</b>');
+  const out = []; let dmap = null;
+  for (const a of await approved()) {
+    try {
+      let ent;
+      if (/^-?\d+$/.test(String(a.ref))) {   /* private channel stored by numeric id: look it up among the student's own chats */
+        if (!dmap) { dmap = {}; for (const d of await T.client.getDialogs({ limit: 400 })) if (d.entity) dmap[String(d.entity.id)] = d.entity; }
+        ent = dmap[String(a.ref).replace(/^-100/, '')]; if (!ent) continue;
+      } else ent = await T.client.getEntity(a.ref);
+      const r = await T.client.getMessages(ent, { limit: 1, filter: new T.lib.Api.InputMessagesFilterVideo() });
+      if (ent.left !== false) continue;   /* only channels the student has really joined */
+      out.push({ id: String(ent.id), title: ent.title || a.ref, official: a.label, ent, noforwards: !!ent.noforwards, total: r.total || 0 });
+    } catch (e) { if (checkDead(e)) { drop(); return renderGrid(); } }
+  }
+  T.chans = out; T.ch = null; renderGrid();
+}
+async function rename(ch) {
+  const v = await ask({ title: 'Rename channel', text: 'Only you see this name. Leave empty to reset. Original: ' + ch.title, value: labels()[ch.id] || '', max: 40, ok: 'Save' });
+  if (v == null) return;
+  const L = labels(), t = v.trim().slice(0, 40); if (t) L[ch.id] = t; else delete L[ch.id];
+  jset(key('lbl'), L); renderGrid();
+}
+function renderGrid() {
+  freeThumbs(); T.items = []; C().onclick = null; T.ch = null; T.adm = false; T.tok++; head('Telegram Lectures', 'Select a Channel');
+  if (!hasSess() || !T.client) {
+    C().innerHTML = '<div class="tg-empty"><div class="vx-ic bg-red-50 text-red-500" style="margin:0 auto 10px"><i class="fa-brands fa-telegram"></i></div><b style="color:#0f172a">Log in to see your lecture channels</b><br>Only channels approved by EXAMA are shown.<br><button class="go" id="tg-login">Log in with Telegram</button></div>';
+    $('tg-login').onclick = doLogin; return;
+  }
+  if (!T.chans.length) { say('No lecture channels found.<br>Join the channel in Telegram first, then open this page again.'); return; }
+  C().innerHTML = '<div class="vx-grid">' + T.chans.map((c, i) => `<div class="vx-card tg-card" data-i="${i}"><button class="tg-pen" data-p="${i}" aria-label="Rename"><i class="fa-solid fa-pen"></i></button>
+    <div class="vx-ic bg-red-50 text-red-500"><i class="fa-brands fa-telegram"></i></div><h3>${esc(chLabel(c))}</h3>${chLabel(c) !== c.title ? `<span class="tg-orig">${esc(c.title)}</span>` : ''}
+    <span class="vx-meta">${c.total} videos${c.noforwards ? '<span class="tg-tag lock">Watch only</span>' : ''}</span></div>`).join('') + '</div>';
+  C().querySelectorAll('.tg-card').forEach(el => el.onclick = e => { const c = T.chans[+el.dataset.i]; if (e.target.closest('.tg-pen')) { e.stopPropagation(); rename(c); } else openChannel(c); });
+}
+
+/* ---------- video list ---------- */
+const prog = () => jget(key('prog'), {});
+function openChannel(ch) {
+  try { history.pushState({ tgch: ch.id }, '', location.href); } catch (e) { }
+  freeThumbs(); C().onclick = null; Object.assign(T, { ch, items: [], order: 'new', q: '', done: false, busy: false }); T.tok++;
+  head(chLabel(ch), 'Channel Lectures');
+  C().innerHTML = '<div class="tg-tools"><input id="tg-q" placeholder="Search videos" enterkeyhint="search" data-native-kb="1"><button id="tg-ord">Newest</button></div><div class="tg-list" id="tg-lst"></div><div id="tg-mr"></div>';
+  $('tg-q').onkeydown = e => { if (e.key === 'Enter') { T.q = e.target.value.trim(); resetList(); } };
+  $('tg-ord').onclick = () => { T.order = T.order === 'new' ? 'old' : 'new'; $('tg-ord').textContent = T.order === 'new' ? 'Newest' : 'Oldest'; resetList(); };
+  loadPage();
+}
+function resetList() { T.items = []; T.done = false; T.tok++; $('tg-lst').innerHTML = ''; $('tg-mr').innerHTML = ''; loadPage(); }
+async function loadPage() {
+  if (T.busy || T.done) return; T.busy = true; const tok = T.tok;
+  $('tg-mr').innerHTML = '<div class="tg-empty">Loading...</div>';
+  try {
+    const o = { limit: 30, filter: new T.lib.Api.InputMessagesFilterVideo() };
+    if (T.q) o.search = T.q; if (T.order === 'old') o.reverse = true;
+    const last = T.items[T.items.length - 1]; if (last) o.offsetId = last.id;
+    const msgs = await T.client.getMessages(T.ch.ent, o);
+    if (tok !== T.tok) { T.busy = false; return; }
+    const add = [];
+    for (const m of msgs) {
+      const d = m.media && m.media.document; if (!d) continue;
+      const va = (d.attributes || []).find(a => a.className === 'DocumentAttributeVideo');
+      add.push({ id: m.id, msg: m, mime: d.mimeType, size: Number(d.size || 0), dur: va ? va.duration : 0, title: ((m.message || '').split('\n')[0].trim() || 'Video ' + m.id).slice(0, 140) });
+    }
+    T.items.push(...add); if (msgs.length < 30) T.done = true;
+    drawRows(add);
+    $('tg-mr').innerHTML = T.done ? (T.items.length ? '' : '<div class="tg-empty">No videos found.</div>') : '<button class="tg-more" id="tg-mb">Load more</button>';
+    if ($('tg-mb')) $('tg-mb').onclick = loadPage;
+  } catch (e) { if (checkDead(e)) { T.busy = false; drop(); return renderGrid(); } $('tg-mr').innerHTML = '<div class="tg-empty">' + esc(friendly(e)) + '</div>'; }
+  T.busy = false;
+}
+function drawRows(rows) {
+  const P = prog(), tok = T.tok;
+  rows.forEach(it => {
+    const p = P[T.ch.id + '_' + it.id] || {}, el = document.createElement('div');
+    el.className = 'video-item vx-lec tg-row' + (p.w ? ' done' : ''); el.dataset.id = it.id;
+    el.innerHTML = `<div class="vx-th">${it.thumb ? `<img src="${it.thumb}" alt="">` : ''}<span class="n">${fmtDur(it.dur)}</span>${p.w ? '<div class="ck"><i class="fa-solid fa-check"></i></div>' : ''}${p.t && it.dur && !p.w ? `<div class="tg-rs" style="width:${Math.min(100, p.t / it.dur * 100)}%"></div>` : ''}</div>
+      <div class="vx-body"><h4>${esc(it.title)}</h4><span>${it.size ? fmtSize(it.size) : ''}${p.t && !p.w ? ' · resume ' + fmtDur(p.t) : ''}</span></div>`;
+    el.onclick = () => play(it); it.el = el; $('tg-lst').appendChild(el);
+  });
+  (async () => {   /* small thumbnails, one at a time */
+    for (const it of rows) {
+      if (tok !== T.tok) return; if (it.thumb) continue;
+      try { const b = await T.client.downloadMedia(it.msg, { thumb: 0 }); if (b && b.length && tok === T.tok) { it.thumb = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })); const th = it.el.querySelector('.vx-th'); th.insertAdjacentHTML('afterbegin', `<img src="${it.thumb}" alt="">`); } } catch (e) { }
+    }
+  })();
+}
+function redrawRows() { if (!T.ch || !$('tg-lst')) return; const all = T.items.slice(); $('tg-lst').innerHTML = ''; drawRows(all); }
+
+/* ---------- player: download in chunks with a progress bar, then play in the hub's video.js ---------- */
+async function play(it) {
+  const ch = T.ch;
+  if (it.size > 500 * 1048576 && !(await W.showCustomConfirm('Large video', 'This video is ' + fmtSize(it.size) + '. It must download fully before it plays. Continue?', 'Continue', 'Cancel', 'warning'))) return;
+  disposePlayer();
+  const cb = (r, t) => { const p = Number(t) ? Math.min(100, Number(r) / Number(t) * 100) : 0, b = $('tg-pb'); if (b) { b.style.width = p + '%'; $('tg-pp').textContent = Math.round(p) + '%'; } };
+  cb.isCanceled = false; T.play = { cb, url: '', pl: null }; W.__tgPlaying = true;
+  $('tgw-title').textContent = it.title; $('tgw-ch').textContent = chLabel(ch);
+  $('tgw-note').textContent = ch.noforwards ? 'Watch only: this channel does not allow saving or sharing.' : '';
+  $('tg-player-container').innerHTML = '<div class="tg-dl"><div>Downloading video...</div><div class="tg-bar"><i id="tg-pb"></i></div><div id="tg-pp">0%</div></div>';
+  location.hash = 'tg-watch';
+  try {
+    const buf = await T.client.downloadMedia(it.msg, { progressCallback: cb });
+    if (cb.isCanceled || !buf) return;
+    T.play.url = URL.createObjectURL(new Blob([buf], { type: it.mime || 'video/mp4' }));
+    if (W.__exLib) { try { await W.__exLib('videojs'); } catch (e) { } }
+    if (cb.isCanceled) return;
+    $('tg-player-container').innerHTML = '<video id="tg-vjs" class="video-js vjs-default-skin w-full h-full absolute inset-0" controls preload="auto" playsinline></video>';
+    const pl = T.play.pl = videojs('tg-vjs', { autoplay: true, fluid: false, responsive: true, playbackRates: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], userActions: { hotkeys: true },
+      controlBar: { playToggle: true, volumePanel: { inline: false }, currentTimeDisplay: true, timeDivider: true, durationDisplay: true, progressControl: true, playbackRateMenuButton: true, pictureInPictureToggle: !ch.noforwards, fullscreenToggle: true },
+      sources: [{ type: it.mime || 'video/mp4', src: T.play.url }] });
+    try { if (navigator.wakeLock && T.play) T.play.wl = await navigator.wakeLock.request('screen'); } catch (e) { }
+    const k = ch.id + '_' + it.id; let lastSave = 0;
+    pl.ready(function () { const el = pl.tech_ && pl.tech_.el_; if (el && ch.noforwards) { el.setAttribute('controlsList', 'nodownload noremoteplayback'); el.disablePictureInPicture = true; el.oncontextmenu = () => false; } });
+    pl.on('loadedmetadata', () => { const t = (prog()[k] || {}).t || 0, d = pl.duration(); if (t > 5 && d && t < d - 5) pl.currentTime(t); });
+    pl.on('timeupdate', () => { const n = Date.now(), d = pl.duration(); if (n - lastSave < 3000 || !d) return; lastSave = n; const P = prog(), o = P[k] || {}; o.t = pl.currentTime(); if (o.t / d >= .9) o.w = 1; P[k] = o; jset(key('prog'), P); });
+    pl.on('ended', () => { const P = prog(); P[k] = { t: 0, w: 1 }; jset(key('prog'), P); });
+  } catch (e) { checkDead(e); if (!cb.isCanceled) $('tg-player-container').innerHTML = '<div class="tg-dl">Could not load this video.<br>' + esc(friendly(e)) + '</div>'; }
+}
+function disposePlayer() {
+  const p = T.play; T.play = null; W.__tgPlaying = false; if (!p) return;
+  p.cb.isCanceled = true;
+  try { if (p.wl) p.wl.release(); } catch (e) { }
+  try { if (p.pl) p.pl.dispose(); } catch (e) { }
+  if (p.url) URL.revokeObjectURL(p.url);   /* free memory */
+  const b = $('tg-player-container'); if (b) b.innerHTML = '';
+}
+W.tgCloseWatch = function () { W.safeBack ? W.safeBack() : history.back(); };
+window.addEventListener('hashchange', () => { if (location.hash !== '#tg-watch' && T.play) { disposePlayer(); redrawRows(); } });
+
+/* ---------- admin: approved channels (admins only; the real protection is your Firestore rules) ---------- */
+async function fsx() {
+  const A = await import('https://www.gstatic.com/firebasejs/10.5.0/firebase-app.js'), F = await import('https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js');
+  return { F, db: F.getFirestore(A.getApp()), name: W.getCollectionName('tg_channels') };
+}
+const chDocId = ref => String(ref).toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 60);
+async function admList() { const { F, db, name } = await fsx(); const snap = await F.getDocs(F.collection(db, name)); return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)); }
+async function admSave(id, data) { const { F, db, name } = await fsx(); await F.setDoc(F.doc(db, name, id), data, { merge: true }); }
+async function admDel(id) { const { F, db, name } = await fsx(); await F.deleteDoc(F.doc(db, name, id)); }
+const admErr = e => W.showCustomAlert('Could not save', String((e && e.message) || e).slice(0, 160) + ' (Check that your Firestore rules allow admins to write tg_channels.)', 'error');
+const needLogin = () => (!T.client || !hasSess()) && (W.showCustomAlert('Log in first', 'Log in with Telegram first (go back to the channel screen and tap the login button), then add channels.', 'info'), true);
+async function admAddNow(ref, title) {
+  try { const L = await admList(); await admSave(chDocId(ref), { ref: String(ref), title: title || String(ref), label: '', order: L.length, enabled: true }); } catch (e) { admErr(e); }
+  renderAdmin();
+}
+async function renderAdmin() {
+  T.adm = true; T.ch = null; T.tok++; head('Approved Channels', 'Admin'); say('Loading...');
+  let L = []; try { L = await admList(); } catch (e) { admErr(e); }
+  C().innerHTML = '<div class="tg-tools"><button id="tg-a-link">Add by @username / link</button><button id="tg-a-pick">Pick from my chats</button></div>' +
+    (L.length ? '<div class="tg-list">' + L.map((c, i) => `<div class="vx-lec tg-adm${c.enabled === false ? ' off' : ''}"><div class="vx-body" style="flex:1;min-width:0"><h4>${esc(c.label || c.title || c.ref)}</h4><span>${esc(c.title || '')} · ${esc(String(c.ref))}${c.enabled === false ? ' · hidden' : ''}</span></div>
+      <div class="tg-act"><button data-a="up" data-i="${i}" aria-label="Move up"><i class="fa-solid fa-arrow-up"></i></button><button data-a="dn" data-i="${i}" aria-label="Move down"><i class="fa-solid fa-arrow-down"></i></button><button data-a="lb" data-i="${i}" aria-label="Official label"><i class="fa-solid fa-pen"></i></button><button data-a="en" data-i="${i}" aria-label="Show or hide"><i class="fa-solid ${c.enabled === false ? 'fa-eye-slash' : 'fa-eye'}"></i></button><button data-a="rm" data-i="${i}" aria-label="Remove"><i class="fa-solid fa-trash"></i></button></div></div>`).join('') + '</div>'
+      : '<div class="tg-empty">No approved channels yet.<br>Until you add one, students see the RBE_S test channel.</div>');
+  $('tg-a-link').onclick = admAddLink; $('tg-a-pick').onclick = admPick;
+  C().onclick = async e => {
+    const b = e.target.closest('button[data-a]'); if (!b) return; const i = +b.dataset.i, c = L[i], a = b.dataset.a;
+    try {
+      if (a === 'up' || a === 'dn') { const j = a === 'up' ? i - 1 : i + 1; if (j < 0 || j >= L.length) return; [L[i], L[j]] = [L[j], L[i]]; for (let k = 0; k < L.length; k++) if (L[k].order !== k) await admSave(L[k].id, { order: k }); }
+      else if (a === 'lb') { const v = await ask({ title: 'Official label', text: 'Shown to all students. Empty = use the Telegram name.', value: c.label || '', max: 40, ok: 'Save' }); if (v == null) return; await admSave(c.id, { label: v.trim().slice(0, 40) }); }
+      else if (a === 'en') await admSave(c.id, { enabled: c.enabled === false });
+      else if (a === 'rm') { if (!(await W.showCustomConfirm('Remove channel', 'Remove "' + (c.title || c.ref) + '" for all students?', 'Remove', 'Cancel', 'warning'))) return; await admDel(c.id); }
+    } catch (err) { admErr(err); }
+    renderAdmin();
+  };
+}
+async function admAddLink() {
+  if (needLogin()) return;
+  const v = await ask({ title: 'Add channel', text: 'Type the @username or t.me link of a public channel.', ph: '@channel or t.me/channel', ok: 'Check' }); if (!v || !v.trim()) return;
+  const u = v.trim().replace(/^https?:\/\//i, '').replace(/^(t\.me|telegram\.me)\//i, '').replace(/^@/, '').split(/[/?#]/)[0];
+  if (/\+|joinchat/i.test(v) || !/^[A-Za-z0-9_]{4,}$/.test(u)) return W.showCustomAlert('Public channels only', 'Invite links cannot be used here. Join the channel in Telegram, then use "Pick from my chats".', 'info');
+  try {
+    const ent = await T.client.getEntity(u);
+    if (ent.className !== 'Channel') return W.showCustomAlert('Not a channel', 'This name is not a Telegram channel.', 'info');
+    if (await W.showCustomConfirm('Add this channel?', ent.title + (ent.noforwards ? ' (protected: watch only)' : ''), 'Add', 'Cancel', 'info')) await admAddNow(u, ent.title);
+  } catch (e) { W.showCustomAlert('Not found', friendly(e), 'error'); }
+}
+async function admPick() {
+  if (needLogin()) return;
+  say('Loading your Telegram chats...'); let ds = [];
+  try { ds = (await T.client.getDialogs({ limit: 300 })).filter(d => d.isChannel && d.entity && d.entity.broadcast); } catch (e) { W.showCustomAlert('Could not load', friendly(e), 'error'); return renderAdmin(); }
+  C().innerHTML = '<div class="tg-tools"><button id="tg-p-back">Back</button></div>' + (ds.length ? '<div class="tg-list">' + ds.map((d, i) => `<div class="vx-lec tg-pk" data-i="${i}"><div class="vx-body"><h4>${esc(d.title)}</h4><span>${d.entity.username ? '@' + esc(d.entity.username) : 'private channel'}</span></div></div>`).join('') + '</div>' : '<div class="tg-empty">No channels found in your chats.</div>');
+  $('tg-p-back').onclick = renderAdmin; C().onclick = null;
+  C().querySelectorAll('.tg-pk').forEach(el => el.onclick = async () => {
+    const ent = ds[+el.dataset.i].entity;
+    if (await W.showCustomConfirm('Add this channel?', ent.title + (ent.noforwards ? ' (protected: watch only)' : ''), 'Add', 'Cancel', 'info')) await admAddNow(ent.username || String(ent.id), ent.title);
+  });
+}
+W.tgAdmin = function () { if (W.currentRole === 'admin') renderAdmin(); };
+
+/* ---------- navigation ---------- */
+W.tgBack = function () { if (T.adm) { T.adm = false; return renderGrid(); } if (T.ch) { if (history.state && history.state.tgch) history.back(); else renderGrid(); } else if (W.safeBack) W.safeBack(); else history.back(); };
+window.addEventListener('popstate', () => { if (location.hash === '#tg-lectures' && T.ch && !(history.state && history.state.tgch)) renderGrid(); });
+W.tgOpen = async function () {
+  if (T.mob !== mob()) { await drop(); Object.assign(T, { mob: mob(), chans: [], ch: null, items: [] }); }
+  if (T.ch) { head(chLabel(T.ch), 'Channel Lectures'); redrawRows(); return; }
+  if (T.chans.length) return renderGrid();
+  if (!hasSess()) return renderGrid();
+  connectSaved();
+};
 </script>
 </body>
 
