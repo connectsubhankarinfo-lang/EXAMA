@@ -51989,17 +51989,24 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     } catch (e) { bad(e); }
   };
   mp4.onSegment = (id, user, buf, n) => { q[id].push(buf); pump(id); try { mp4.releaseUsedSamples(id, n); } catch (e) { } };
-  async function* pipe(start, my) {   /* Telegram answers one 1 MB request slowly; keep 3 in flight and hand the parts over in order */
-    const RS = 1048576, N = 3, total = Number(it.size) || Infinity, win = [];
-    const one = async o => { const ts = Date.now(); for await (const c of T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(o), requestSize: RS })) { M.lat.push(Date.now() - ts); return c; } return null; };
+  async function* pipe(start, my) {   /* FAST: 8 requests in flight from the very first part, retry on failure, parts handed over in order */
+    const RS = 1048576, N = 8, total = Number(it.size) || Infinity, win = [];
+    const one = async o => {
+      for (let tries = 0; tries < 4; tries++) {
+        if (my !== gen) return null;
+        const ts = Date.now();
+        try { for await (const c of T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(o), requestSize: RS })) { M.lat.push(Date.now() - ts); return c; } return null; }
+        catch (e) { const m = String(e && e.message || e), w = /FLOOD_WAIT_?(\d+)?|seconds is required.*?(\d+)/i.exec(m); await sleep(w ? Math.min(30, +(w[1] || w[2] || 3)) * 1000 : 800 * (tries + 1)); if (tries === 3) throw e; }
+      }
+      return null;
+    };
     if (M.conn == null) { const tc = Date.now(); try { if (T.client.getSender) await T.client.getSender(doc.dcId); } catch (e) { M.connErr = String(e && e.message || e).slice(0, 60); } M.conn = Date.now() - tc; }
-    let c = await one(start); if (!c || !c.byteLength || my !== gen) return; if (!M.first) { M.first = Date.now() - t0; M.firstAt = Date.now(); M.firstBytes = c.byteLength; }   /* first part alone: it opens the connection to the file's data centre */
-    yield c; if (c.byteLength < RS) return;
-    let nextOff = start + RS;
+    let nextOff = start;
     while (my === gen) {
       while (win.length < N && nextOff < total) { const p = one(nextOff); p.catch(() => { }); win.push(p); nextOff += RS; }
       if (!win.length) return;
-      c = await win.shift(); if (!c || !c.byteLength || my !== gen) return;
+      const c = await win.shift(); if (!c || !c.byteLength || my !== gen) return;
+      if (!M.first) { M.first = Date.now() - t0; M.firstAt = Date.now(); M.firstBytes = c.byteLength; }
       yield c; if (c.byteLength < RS) return;
     }
   }
