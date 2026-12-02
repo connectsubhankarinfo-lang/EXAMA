@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-02 (l): TELEGRAM STREAMING FOR MP4 WITH THE INDEX AT THE END: streamPlay() reads the moov box from the end of the file (mp4Scan, fetchBytes, tailStart), then streams from the start, so these videos no longer fall back to a full download. When streaming is really not possible the reason is shown as a small grey line under the title.
 Change 2026-12-02 (k): TELEGRAM PLAYER LOOK: a circle loader replaces the loading words (the technical steps are kept in a hidden element, errors still show); lectures are listed oldest first by default (button Oldest first / Newest first); the watch screen has Mark Completed and an Up next list like the Drive lecture player (Now playing / Completed / Play next / Lecture N, N/total done, Load more); the channel list has a progress bar (N / total done). Progress is still stored on this device only (exama_tg_prog_<mobile>).
 Change 2026-12-02 (j): TELEGRAM PLAYER PATIENCE: slow Telegram speed no longer triggers the fallback (the fallback uses the same connection, so it cannot be faster). Streaming now waits up to 60 s with no data / 60 s of silence / 4 min in total, and shows MB and speed while it waits.
 Change 2026-12-02 (i): TELEGRAM PLAYER SPEED: streaming no longer gives up after a fixed 30 s; it waits while data keeps arriving (stops after 20 s of silence, 25 s with no data, 90 s in total). The screen shows MB downloaded, the size of the video index and the speed in MB/s (also on the normal download). Chunks are 1 MB (Telegram maximum).
@@ -51916,6 +51917,15 @@ function makePlayer(it, src, type, resumeHere) {   /* the hub's video.js, same o
   return pl;
 }
 
+function mp4Scan(u8) {   /* top-level boxes that are visible in this chunk: [{type, start, size}] */
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), out = []; let p = 0;
+  while (p + 8 <= u8.length) {
+    let size = dv.getUint32(p); const type = String.fromCharCode(u8[p + 4], u8[p + 5], u8[p + 6], u8[p + 7]);
+    if (size === 1) { if (p + 16 > u8.length) { out.push({ type, start: p, size: 0 }); break; } size = dv.getUint32(p + 8) * 4294967296 + dv.getUint32(p + 12); }
+    out.push({ type, start: p, size }); if (size < 8) break; p += size;
+  }
+  return out;
+}
 function mp4Layout(u8) {   /* 'front' = index (moov / moof) before the video data = can stream; 'end' = video data first, index at the end = cannot stream; '?' = unknown */
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength); let p = 0; mp4Layout.moov = 0;
   while (p + 8 <= u8.length) {
@@ -51975,8 +51985,8 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
       for await (const chunk of T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(off), requestSize: 1048576 })) {
         if (my !== gen) return;
         const ab = chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength); ab.fileStart = off; off += ab.byteLength; got = Math.max(got, off); lastData = Date.now();
-        if (!layoutChecked && ab.fileStart === 0) { layoutChecked = true; if (mp4Layout(new Uint8Array(ab)) === 'end') throw new Error('this video has its index at the end of the file, so it cannot stream'); moovSize = mp4Layout.moov || 0; }
-        mp4.appendBuffer(ab); cb(got, it.size); if (!info) say('Reading video info... ' + mb(got) + (moovSize ? ' / ' + mb(moovSize) : '') + ' MB (' + spd() + ')'); else if (!settled) say('Starting playback... ' + mb(got) + ' MB (' + spd() + ')');
+        let tail = false; if (!layoutChecked && ab.fileStart === 0) { layoutChecked = true; tail = mp4Layout(new Uint8Array(ab)) === 'end'; moovSize = mp4Layout.moov || 0; }
+        mp4.appendBuffer(ab); cb(got, it.size); if (tail) { await tailStart(ab, my); return; } if (!info) say('Reading video info... ' + mb(got) + (moovSize ? ' / ' + mb(moovSize) : '') + ' MB (' + spd() + ')'); else if (!settled) say('Starting playback... ' + mb(got) + ' MB (' + spd() + ')');
         if (!info && !moovSize && off > 24 * 1048576) throw new Error('This video cannot be streamed (needs full download)');
         while (my === gen && info && (aheadSec(v) > 60 || Object.values(q).some(x => x.length > 30))) await sleep(500);
         if (my !== gen) return;
@@ -51991,6 +52001,38 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     const my = ++gen; mp4.stop(); const r = mp4.seek(t, true);
     for (const id in sbs) { q[id].length = 0; const sb = sbs[id]; while (sb.updating) await new Promise(res => sb.addEventListener('updateend', res, { once: true })); try { sb.remove(0, ms.duration || 1e9); } catch (e) { } while (sb.updating) await new Promise(res => sb.addEventListener('updateend', res, { once: true })); }
     if (my !== gen) return; mp4.start(); run(Math.floor(r.offset / 1048576) * 1048576, my);
+  }
+  async function fetchBytes(from, to, my) {   /* bytes [from, to) of the file (Telegram wants 1 MB aligned requests) */
+    const out = new Uint8Array(to - from); let off = Math.floor(from / 1048576) * 1048576, filled = 0;
+    for await (const chunk of T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(off), requestSize: 1048576 })) {
+      if (my !== gen) throw new Error('cancelled');
+      const u = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength), a = Math.max(from, off), b = Math.min(to, off + u.length);
+      if (b > a) { out.set(u.subarray(a - off, b - off), a - from); filled += b - a; }
+      off += u.length; got += u.length; lastData = Date.now();
+      if (off >= to || !u.length) break;
+    }
+    if (filled < to - from) throw new Error('the video ended before its index was read');
+    return out;
+  }
+  async function tailStart(first, my) {   /* index (moov) is after the video data: read it from the end, then play from the start */
+    const u8 = new Uint8Array(first), bx = mp4Scan(u8), md = bx.find(b => b.type === 'mdat'), total = it.size;
+    if (!md || md.size < 8 || !total) throw new Error('this video has its index at the end of the file and it could not be located');
+    say('Reading video info...');
+    let pos = md.start + md.size, moov = null;
+    for (let n = 0; n < 8 && !moov && pos + 8 <= total; n++) {
+      const h = await fetchBytes(pos, Math.min(pos + 16, total), my), dv = new DataView(h.buffer, h.byteOffset, h.byteLength);
+      let sz = dv.getUint32(0); const ty = String.fromCharCode(h[4], h[5], h[6], h[7]);
+      if (sz === 1 && h.length >= 16) sz = dv.getUint32(8) * 4294967296 + dv.getUint32(12);
+      if (sz < 8) break;
+      if (ty === 'moov') moov = { start: pos, size: sz }; else pos += sz;
+    }
+    if (!moov || moov.size > 96 * 1048576 || moov.start + moov.size > total) throw new Error('this video has its index at the end of the file and it could not be read');
+    moovSize = moov.size;
+    const mv = await fetchBytes(moov.start, moov.start + moov.size, my); if (my !== gen) return;
+    const ab = mv.buffer.slice(mv.byteOffset, mv.byteOffset + mv.byteLength); ab.fileStart = moov.start; mp4.appendBuffer(ab);
+    if (!info) throw new Error('the video index at the end of the file could not be read');
+    const dur = info.duration ? info.duration / info.timescale : it.dur;
+    await restart(resumeT > 5 && dur && resumeT < dur - 5 ? resumeT : 0);
   }
   v.addEventListener('seeking', () => { if (info && !inBuf(v, v.currentTime)) restart(v.currentTime); });
   const started = () => { if (!settled) { settled = true; onOk(); } dropOverlay(); };
@@ -52030,7 +52072,7 @@ async function play(it) {
     if (cb.isCanceled) return;
     if (!ok) {
       if (it.size > 500 * 1048576 && !(await W.showCustomConfirm('Large video', 'This video is ' + fmtSize(it.size) + '. It must download fully before it plays. Continue?', 'Continue', 'Cancel', 'warning'))) { W.tgCloseWatch(); return; }
-      $('tg-player-container').innerHTML = OVERLAY; T.play.full = true; if (why) console.info('[tg] streaming off: ' + why); cb(0, 0);
+      $('tg-player-container').innerHTML = OVERLAY; T.play.full = true; if (why) { console.info('[tg] streaming off: ' + why); const n = $('tgw-dl'); if (n) n.textContent = 'Streaming is not available for this video: ' + why.slice(0, 130); } cb(0, 0);
       tcb = Date.now(); const buf = await T.client.downloadMedia(it.msg, { progressCallback: cb });
       if (cb.isCanceled || !buf) return;
       T.play.url = URL.createObjectURL(new Blob([buf], { type: it.mime || 'video/mp4' }));
