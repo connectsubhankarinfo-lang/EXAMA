@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-02 (o): TELEGRAM SPEED. The video is now downloaded with 4 requests of 1 MB in flight at the same time (run(), pieces are still appended in order; a slow piece is retried once), and a large video index (moov at the end) is read the same way (fetchPar). Before, one 1 MB request waited for the previous one, so the speed was limited by the round trip to Telegram. Only the tg-lectures-js script changed.
 Change 2026-12-02 (n): TELEGRAM NO-DATA FIX. The first read of a video (64 KB) now waits 20 s, then reconnects to Telegram (new client, same saved login, resetClient) up to twice, instead of waiting 60 s on a stuck connection; thumbnails no longer download while a video is loading (they shared that connection and had no time limit); if Telegram still sends nothing the player stops (no pointless full download), names the Telegram server (DC) and shows a network test with a Try again button. Only the tg-lectures-js script changed.
 Change 2026-12-02 (m): TELEGRAM STREAM START: startup() reads only the first 64 KB to find where the index (moov) is; index at the end is read with 256 KB aligned requests (no repeated 1 MB blocks); while loading, the grey line under the title shows MB received and speed.
 Change 2026-12-02 (l): TELEGRAM STREAMING FOR MP4 WITH THE INDEX AT THE END: streamPlay() reads the moov box from the end of the file (mp4Scan, fetchBytes, tailStart), then streams from the start, so these videos no longer fall back to a full download. When streaming is really not possible the reason is shown as a small grey line under the title.
@@ -51990,7 +51991,32 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     } catch (e) { bad(e); }
   };
   mp4.onSegment = (id, user, buf, n) => { q[id].push(buf); pump(id); try { mp4.releaseUsedSamples(id, n); } catch (e) { } };
-  async function run(from, my) {   /* download in order, a little ahead of the playhead (never the whole file in memory) */
+  async function run(from, my) {   /* download in order, a little ahead of the playhead (never the whole file in memory). Several 1 MB pieces are asked for at once, so a slow round trip no longer limits the speed. */
+    const total = it.size || 0; if (!total) return runSeq(from, my);
+    const CH = 1048576, CONC = 4, pend = []; let next = from;
+    const launch = o => {
+      const to = Math.min(o + CH, total), one = () => fetchOnce(o, to, my, CH, 30000);
+      const p = one().catch(e => { if (e && e.noData && my === gen) return one(); throw e; }); p.catch(() => { }); return { o, p };
+    };
+    try {
+      while (pend.length < CONC && next < total) { pend.push(launch(next)); next += CH; }
+      while (pend.length) {
+        const cur = pend.shift(), u = await cur.p; if (my !== gen) return;
+        const ab = u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength); ab.fileStart = cur.o; const off = cur.o + ab.byteLength;
+        let tail = false; if (!layoutChecked && ab.fileStart === 0) { layoutChecked = true; tail = mp4Layout(new Uint8Array(ab)) === 'end'; moovSize = mp4Layout.moov || 0; }
+        mp4.appendBuffer(ab); cb(got, it.size); if (tail) { await tailStart(ab, my); return; } if (!info) say('Reading video info... ' + mb(got) + (moovSize ? ' / ' + mb(moovSize) : '') + ' MB (' + spd() + ')'); else if (!settled) say('Starting playback... ' + mb(got) + ' MB (' + spd() + ')');
+        if (!info && !moovSize && off > 24 * 1048576) throw new Error('This video cannot be streamed (needs full download)');
+        while (my === gen && info && (aheadSec(v) > 60 || Object.values(q).some(x => x.length > 30))) await sleep(500);
+        if (my !== gen) return;
+        if (next < total) { pend.push(launch(next)); next += CH; }
+      }
+      if (my !== gen) return;
+      mp4.flush();
+      while (my === gen && (Object.values(q).some(x => x.length) || Object.values(sbs).some(s => s.updating))) await sleep(250);
+      if (my === gen && ms.readyState === 'open') { try { ms.endOfStream(); } catch (e) { } }
+    } catch (e) { if (my === gen) bad(e); }
+  }
+  async function runSeq(from, my) {   /* download in order, a little ahead of the playhead (never the whole file in memory) */
     let off = from;
     try {
       for await (const chunk of T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(off), requestSize: 1048576 })) {
@@ -52047,6 +52073,19 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     }
     throw last || noData('Telegram did not answer');
   }
+  async function fetchPar(from, to, my, conc = 4) {   /* bytes [from, to) read by several 1 MB requests at once (used for a large video index) */
+    const CH = 1048576, out = new Uint8Array(to - from), parts = []; let k = 0;
+    for (let o = Math.floor(from / CH) * CH; o < to; o += CH) parts.push(o);
+    const worker = async () => {
+      while (k < parts.length) {
+        const o = parts[k++], a = Math.max(from, o), b = Math.min(to, o + CH); let u;
+        try { u = await fetchOnce(a, b, my, CH, 30000); } catch (e) { if (e && e.noData && my === gen) u = await fetchOnce(a, b, my, CH, 30000); else throw e; }
+        out.set(u, a - from);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(conc, parts.length) }, worker));
+    return out;
+  }
   async function explain(e) {   /* say which Telegram server did not answer and whether this network can reach it */
     let t = '';
     try {
@@ -52070,7 +52109,7 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     }
     if (!moov || moov.size > 96 * 1048576 || moov.start + moov.size > total) throw new Error('this video has its index at the end of the file and it could not be read');
     moovSize = moov.size;
-    const mv = await fetchBytes(moov.start, moov.start + moov.size, my, 262144); if (my !== gen) return;
+    const mv = await fetchPar(moov.start, moov.start + moov.size, my); if (my !== gen) return;
     const ab = mv.buffer.slice(mv.byteOffset, mv.byteOffset + mv.byteLength); ab.fileStart = moov.start; mp4.appendBuffer(ab);
     if (!info) throw new Error('the video index at the end of the file could not be read');
     const dur = info.duration ? info.duration / info.timescale : it.dur;
