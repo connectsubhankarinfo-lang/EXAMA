@@ -51990,7 +51990,7 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   };
   mp4.onSegment = (id, user, buf, n) => { q[id].push(buf); pump(id); try { mp4.releaseUsedSamples(id, n); } catch (e) { } };
   async function* pipe(start, my) {   /* FAST: 8 requests in flight from the very first part, retry on failure, parts handed over in order */
-    const RS = 1048576, N = 8, total = Number(it.size) || Infinity, win = [];
+    const RS = 1048576, N = 6, total = Number(it.size) || Infinity, win = [];
     const one = async o => {
       for (let tries = 0; tries < 4; tries++) {
         if (my !== gen) return null;
@@ -52002,6 +52002,8 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     };
     if (M.conn == null) { const tc = Date.now(); try { if (T.client.getSender) await T.client.getSender(doc.dcId); } catch (e) { M.connErr = String(e && e.message || e).slice(0, 60); } M.conn = Date.now() - tc; }
     let nextOff = start;
+    { const c0 = await one(start); if (!c0 || !c0.byteLength || my !== gen) return; if (!M.first) { M.first = Date.now() - t0; M.firstAt = Date.now(); M.firstBytes = c0.byteLength; }   /* first part alone: it opens the connection to the file's data centre; then go parallel */
+      yield c0; if (c0.byteLength < RS) return; nextOff = start + RS; }
     while (my === gen) {
       while (win.length < N && nextOff < total) { const p = one(nextOff); p.catch(() => { }); win.push(p); nextOff += RS; }
       if (!win.length) return;
@@ -52072,7 +52074,7 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   const clear = () => { clearInterval(wd); clearInterval(lagT); };
   const wd = setInterval(() => {
     const now = Date.now(), diag = ' Step: ' + stage + '. ' + mb(got) + ' MB in ' + Math.round((now - t0) / 1000) + ' s (' + spd() + ')' + (moovSize ? ', index ' + mb(moovSize) + ' MB' : '') + ', ' + segs + ' parts (' + trk() + '), player ' + v.readyState + ', ' + rng() + ' [' + dbg() + ']';
-    if (!settled && now - t0 > 12000) { const n = $('tgw-dl'); if (n) n.textContent = 'Loading... ' + mb(got) + ' MB received (' + spd() + ') | ' + dbg(); } if (!got && now - t0 > 60000) bad(new Error('Telegram sent no data in 60 s.' + diag));
+    if (!settled && now - t0 > 12000) { const n = $('tgw-dl'); if (n) n.textContent = 'Loading... ' + mb(got) + ' MB received (' + spd() + ') | ' + dbg(); } if (!got && now - t0 > 150000) bad(new Error('Telegram sent no data in 150 s.' + diag));
     else if (got && now - lastData > 60000) bad(new Error('Telegram stopped sending data for 60 s.' + diag));
     else if (now - t0 > ((segs && now - lastData < 30000) ? 600000 : 240000)) bad(new Error('Streaming did not start in ' + Math.round((now - t0) / 60000) + ' minutes.' + diag));
     else if (!settled && segs && v.readyState < 2) fixStart();
