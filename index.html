@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-02 (j): TELEGRAM PLAYER PATIENCE: slow Telegram speed no longer triggers the fallback (the fallback uses the same connection, so it cannot be faster). Streaming now waits up to 60 s with no data / 60 s of silence / 4 min in total, and shows MB and speed while it waits.
 Change 2026-12-02 (i): TELEGRAM PLAYER SPEED: streaming no longer gives up after a fixed 30 s; it waits while data keeps arriving (stops after 20 s of silence, 25 s with no data, 90 s in total). The screen shows MB downloaded, the size of the video index and the speed in MB/s (also on the normal download). Chunks are 1 MB (Telegram maximum).
 Change 2026-12-02 (h): TELEGRAM PLAYER DIAGNOSTICS: streamPlay() now shows its step on screen, detects at once a video whose index (moov) is at the end of the file (cannot stream, falls back immediately), reports player errors, nudges the player over a small gap at the start, and gives up after 15 s with no data / 30 s without a picture, naming the step reached.
 Change 2026-12-02 (g): TELEGRAM PLAYER FIX: streaming was always "off" with the error "Cannot cast Document to any kind of InputFileLocation". streamPlay() passed the raw Document to client.iterDownload; it now passes an InputDocumentFileLocation (id, accessHash, fileReference) and the document's dcId. Only streamPlay() changed.
@@ -51960,7 +51961,7 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
         if (my !== gen) return;
         const ab = chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength); ab.fileStart = off; off += ab.byteLength; got = Math.max(got, off); lastData = Date.now();
         if (!layoutChecked && ab.fileStart === 0) { layoutChecked = true; if (mp4Layout(new Uint8Array(ab)) === 'end') throw new Error('this video has its index at the end of the file, so it cannot stream'); moovSize = mp4Layout.moov || 0; }
-        mp4.appendBuffer(ab); cb(got, it.size); if (!info) say('Reading video info... ' + mb(got) + (moovSize ? ' / ' + mb(moovSize) : '') + ' MB (' + spd() + ')');
+        mp4.appendBuffer(ab); cb(got, it.size); if (!info) say('Reading video info... ' + mb(got) + (moovSize ? ' / ' + mb(moovSize) : '') + ' MB (' + spd() + ')'); else if (!settled) say('Starting playback... ' + mb(got) + ' MB (' + spd() + ')');
         if (!info && !moovSize && off > 24 * 1048576) throw new Error('This video cannot be streamed (needs full download)');
         while (my === gen && info && (aheadSec(v) > 60 || Object.values(q).some(x => x.length > 30))) await sleep(500);
         if (my !== gen) return;
@@ -51983,9 +51984,9 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   const clear = () => clearInterval(wd);
   const wd = setInterval(() => {
     const now = Date.now(), diag = ' Step: ' + stage + '. ' + mb(got) + ' MB in ' + Math.round((now - t0) / 1000) + ' s (' + spd() + ')' + (moovSize ? ', index ' + mb(moovSize) + ' MB' : '') + ', ' + segs + ' parts, player ' + v.readyState;
-    if (!got && now - t0 > 25000) bad(new Error('Telegram sent no data in 25 s.' + diag));
-    else if (got && now - lastData > 20000) bad(new Error('Telegram stopped sending data.' + diag));
-    else if (now - t0 > 90000) bad(new Error('Streaming did not start in 90 s.' + diag));
+    if (!got && now - t0 > 60000) bad(new Error('Telegram sent no data in 60 s.' + diag));
+    else if (got && now - lastData > 60000) bad(new Error('Telegram stopped sending data for 60 s.' + diag));
+    else if (now - t0 > 240000) bad(new Error('Streaming did not start in 4 minutes.' + diag));
   }, 2000);
   first.then(clear, clear);
   say('Connecting to Telegram...'); run(0, ++gen);
