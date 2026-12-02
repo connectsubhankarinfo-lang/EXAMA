@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-02 (p): TELEGRAM SPEED DIAGNOSIS ONLY (no behaviour change). streamPlay() now measures and shows on the grey line while loading (and in the failure text): the lecture's data centre vs the account's home one, time to open the connection, time to the first 1 MB part, speed after the first part, average time per part, and how late a 250 ms timer fires (page busy meter).
 Change 2026-12-02 (o): TELEGRAM STREAM SPEED + DIAGNOSTICS. Screenshot showed 4.0 MB in 241 s (0.02 MB/s) and no first frame. streamPlay(): new pipe() keeps 3 one-megabyte requests in flight (first one alone), delivered in order to run(); watchdog waits up to 10 min while data keeps arriving (4 min otherwise) and nudges the player over a start gap up to 30 s; the failure line now shows parts per track, buffered range per track, playback time and is no longer cut at 130 characters; small space under the grey line. Everything else unchanged.
 Change 2026-12-02 (n): TELEGRAM STREAM START REVERTED to the version that worked (stream from byte 0 with run(0); the 64 KB probe of (m) is removed; an index at the end is still handled inside run()). Preview pictures no longer download while a lecture is opening or playing, so the video gets the whole connection.
 Change 2026-12-02 (m): TELEGRAM STREAM START: startup() reads only the first 64 KB to find where the index (moov) is; index at the end is read with 256 KB aligned requests (no repeated 1 MB blocks); while loading, the grey line under the title shows MB received and speed.
@@ -51954,7 +51955,11 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   let moovSize = 0, lastData = Date.now(); const t0 = Date.now(), mb = n => (n / 1048576).toFixed(1), spd = () => (got / 1048576 / Math.max(1, (Date.now() - t0) / 1000)).toFixed(2) + ' MB/s';
   const first = new Promise((a, b) => { onOk = a; onBad = b; });
   const bad = e => { if (dead) return; if (!settled) { settled = true; onBad(e); } else { const d = $('tgw-dl'); if (d) d.textContent = friendly(e); } };
-  P.stop = () => { dead = true; gen++; };
+  const M = { lat: [], conn: null, first: 0, firstAt: 0, firstBytes: 0, dc: doc.dcId, home: '?', lagSum: 0, lagN: 0, lagMax: 0, connErr: '' };   /* speed diagnosis: where does the time go? */
+  try { M.home = T.client.session.dcId; } catch (e) { }
+  let lagLast = Date.now(); const lagT = setInterval(() => { const n = Date.now(), d = Math.max(0, n - lagLast - 250); lagLast = n; M.lagSum += d; M.lagN++; if (d > M.lagMax) M.lagMax = d; }, 250);   /* page busy meter: how late a 250 ms timer fires */
+  const dbg = () => { const l = M.lat, avg = l.length ? l.reduce((a, b) => a + b, 0) / l.length : 0, st = M.first && Date.now() - M.firstAt > 1500 ? ((got - M.firstBytes) / 1048576 / ((Date.now() - M.firstAt) / 1000)).toFixed(2) + ' MB/s' : '-'; return 'DC ' + M.dc + ' (home ' + M.home + '), connect ' + (M.conn == null ? '?' : (M.conn / 1000).toFixed(1) + ' s') + (M.connErr ? ' ERR ' + M.connErr : '') + ', first part at ' + (M.first ? (M.first / 1000).toFixed(1) + ' s' : '-') + ', speed after first part ' + st + ', ' + l.length + ' parts avg ' + (avg / 1000).toFixed(1) + ' s each, page lag avg ' + (M.lagN ? Math.round(M.lagSum / M.lagN) : 0) + ' ms max ' + Math.round(M.lagMax) + ' ms'; };
+  P.stop = () => { dead = true; gen++; clearInterval(lagT); };
   P.url = URL.createObjectURL(ms);
   const pl = P.pl = makePlayer(it, P.url, 'video/mp4', false);
   await new Promise(r => pl.ready(r));
@@ -51986,8 +51991,9 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   mp4.onSegment = (id, user, buf, n) => { q[id].push(buf); pump(id); try { mp4.releaseUsedSamples(id, n); } catch (e) { } };
   async function* pipe(start, my) {   /* Telegram answers one 1 MB request slowly; keep 3 in flight and hand the parts over in order */
     const RS = 1048576, N = 3, total = Number(it.size) || Infinity, win = [];
-    const one = async o => { for await (const c of T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(o), requestSize: RS })) return c; return null; };
-    let c = await one(start); if (!c || !c.byteLength || my !== gen) return;   /* first part alone: it opens the connection to the file's data centre */
+    const one = async o => { const ts = Date.now(); for await (const c of T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(o), requestSize: RS })) { M.lat.push(Date.now() - ts); return c; } return null; };
+    if (M.conn == null) { const tc = Date.now(); try { if (T.client.getSender) await T.client.getSender(doc.dcId); } catch (e) { M.connErr = String(e && e.message || e).slice(0, 60); } M.conn = Date.now() - tc; }
+    let c = await one(start); if (!c || !c.byteLength || my !== gen) return; if (!M.first) { M.first = Date.now() - t0; M.firstAt = Date.now(); M.firstBytes = c.byteLength; }   /* first part alone: it opens the connection to the file's data centre */
     yield c; if (c.byteLength < RS) return;
     let nextOff = start + RS;
     while (my === gen) {
@@ -52056,10 +52062,10 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   const started = () => { if (!settled) { settled = true; onOk(); } dropOverlay(); const n = $('tgw-dl'); if (n && /^Loading/.test(n.textContent)) n.textContent = ''; };
   ['loadeddata', 'canplay', 'playing'].forEach(ev => v.addEventListener(ev, started));
   v.addEventListener('error', () => bad(new Error('Video error ' + (v.error ? v.error.code + ' ' + (v.error.message || '') : ''))));
-  const clear = () => clearInterval(wd);
+  const clear = () => { clearInterval(wd); clearInterval(lagT); };
   const wd = setInterval(() => {
-    const now = Date.now(), diag = ' Step: ' + stage + '. ' + mb(got) + ' MB in ' + Math.round((now - t0) / 1000) + ' s (' + spd() + ')' + (moovSize ? ', index ' + mb(moovSize) + ' MB' : '') + ', ' + segs + ' parts (' + trk() + '), player ' + v.readyState + ', ' + rng();
-    if (!settled && now - t0 > 12000) { const n = $('tgw-dl'); if (n) n.textContent = 'Loading... ' + mb(got) + ' MB received (' + spd() + ')'; } if (!got && now - t0 > 60000) bad(new Error('Telegram sent no data in 60 s.' + diag));
+    const now = Date.now(), diag = ' Step: ' + stage + '. ' + mb(got) + ' MB in ' + Math.round((now - t0) / 1000) + ' s (' + spd() + ')' + (moovSize ? ', index ' + mb(moovSize) + ' MB' : '') + ', ' + segs + ' parts (' + trk() + '), player ' + v.readyState + ', ' + rng() + ' [' + dbg() + ']';
+    if (!settled && now - t0 > 12000) { const n = $('tgw-dl'); if (n) n.textContent = 'Loading... ' + mb(got) + ' MB received (' + spd() + ') | ' + dbg(); } if (!got && now - t0 > 60000) bad(new Error('Telegram sent no data in 60 s.' + diag));
     else if (got && now - lastData > 60000) bad(new Error('Telegram stopped sending data for 60 s.' + diag));
     else if (now - t0 > ((segs && now - lastData < 30000) ? 600000 : 240000)) bad(new Error('Streaming did not start in ' + Math.round((now - t0) / 60000) + ' minutes.' + diag));
     else if (!settled && segs && v.readyState < 2) fixStart();
@@ -52091,7 +52097,7 @@ async function play(it) {
     if (cb.isCanceled) return;
     if (!ok) {
       if (it.size > 500 * 1048576 && !(await W.showCustomConfirm('Large video', 'This video is ' + fmtSize(it.size) + '. It must download fully before it plays. Continue?', 'Continue', 'Cancel', 'warning'))) { W.tgCloseWatch(); return; }
-      $('tg-player-container').innerHTML = OVERLAY; T.play.full = true; if (why) { console.info('[tg] streaming off: ' + why); const n = $('tgw-dl'); if (n) n.textContent = 'Streaming is not available for this video: ' + why.slice(0, 420); } cb(0, 0);
+      $('tg-player-container').innerHTML = OVERLAY; T.play.full = true; if (why) { console.info('[tg] streaming off: ' + why); const n = $('tgw-dl'); if (n) n.textContent = 'Streaming is not available for this video: ' + why.slice(0, 1000); } cb(0, 0);
       tcb = Date.now(); const buf = await T.client.downloadMedia(it.msg, { progressCallback: cb });
       if (cb.isCanceled || !buf) return;
       T.play.url = URL.createObjectURL(new Blob([buf], { type: it.mime || 'video/mp4' }));
