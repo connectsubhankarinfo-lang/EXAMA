@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-02 (n): TELEGRAM STREAM START REVERTED to the version that worked (stream from byte 0 with run(0); the 64 KB probe of (m) is removed; an index at the end is still handled inside run()). Preview pictures no longer download while a lecture is opening or playing, so the video gets the whole connection.
 Change 2026-12-02 (m): TELEGRAM STREAM START: startup() reads only the first 64 KB to find where the index (moov) is; index at the end is read with 256 KB aligned requests (no repeated 1 MB blocks); while loading, the grey line under the title shows MB received and speed.
 Change 2026-12-02 (l): TELEGRAM STREAMING FOR MP4 WITH THE INDEX AT THE END: streamPlay() reads the moov box from the end of the file (mp4Scan, fetchBytes, tailStart), then streams from the start, so these videos no longer fall back to a full download. When streaming is really not possible the reason is shown as a small grey line under the title.
 Change 2026-12-02 (k): TELEGRAM PLAYER LOOK: a circle loader replaces the loading words (the technical steps are kept in a hidden element, errors still show); lectures are listed oldest first by default (button Oldest first / Newest first); the watch screen has Mark Completed and an Up next list like the Drive lecture player (Now playing / Completed / Play next / Lecture N, N/total done, Load more); the channel list has a progress bar (N / total done). Progress is still stored on this device only (exama_tg_prog_<mobile>).
@@ -51883,7 +51884,7 @@ function drawRows(rows) {
   });
   (async () => {   /* small thumbnails, one at a time */
     for (const it of rows) {
-      if (tok !== T.tok) return; if (it.thumb) continue;
+      if (tok !== T.tok) return; if (it.thumb) continue; while (T.play) { await new Promise(r => setTimeout(r, 1000)); if (tok !== T.tok) return; }
       try { const b = await T.client.downloadMedia(it.msg, { thumb: 0 }); if (b && b.length && tok === T.tok) { it.thumb = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })); const th = it.el.querySelector('.vx-th'); setTimeout(() => { const u = document.querySelector('#tgw-list [data-id="' + it.id + '"] .th'); if (u && !u.querySelector('img') && it.thumb) u.insertAdjacentHTML('afterbegin', '<img src="' + it.thumb + '" alt="">'); }, 0); th.insertAdjacentHTML('afterbegin', `<img src="${it.thumb}" alt="">`); } } catch (e) { }
     }
   })();
@@ -52035,14 +52036,6 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     const dur = info.duration ? info.duration / info.timescale : it.dur;
     await restart(resumeT > 5 && dur && resumeT < dur - 5 ? resumeT : 0);
   }
-  async function startup(my) {   /* look at the first 64 KB: index at the front = stream from 0; index at the end = read it from the end first */
-    try {
-      const head = await fetchBytes(0, Math.min(65536, it.size || 65536), my, 65536);
-      if (mp4Layout(head) !== 'end') { run(0, my); return; }
-      const hb = head.buffer.slice(head.byteOffset, head.byteOffset + head.byteLength); hb.fileStart = 0; layoutChecked = true; mp4.appendBuffer(hb);
-      await tailStart(hb, my);
-    } catch (e) { if (my === gen) bad(e); }
-  }
   v.addEventListener('seeking', () => { if (info && !inBuf(v, v.currentTime)) restart(v.currentTime); });
   const started = () => { if (!settled) { settled = true; onOk(); } dropOverlay(); const n = $('tgw-dl'); if (n && /^Loading/.test(n.textContent)) n.textContent = ''; };
   ['loadeddata', 'canplay', 'playing'].forEach(ev => v.addEventListener(ev, started));
@@ -52055,7 +52048,7 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     else if (now - t0 > 240000) bad(new Error('Streaming did not start in 4 minutes.' + diag));
   }, 2000);
   first.then(clear, clear);
-  say('Connecting to Telegram...'); startup(++gen);
+  say('Connecting to Telegram...'); run(0, ++gen);
   await first;
 }
 function cleanupStream() {
