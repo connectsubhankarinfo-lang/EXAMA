@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-02: NOVA QUIZ FOR THE APP'S NATIVE PDF READER. New script native-pdf-quiz (last block before </body>): window.__nativePdfQuiz({title,url,images:[base64 JPEG...]}) runs the SAME quiz engine as the web reader's Nova button (generatePdfQuiz): same prompt, fetchMultiImageQuizFromGemini, same quiz screen. The app's native PDF reader renders the pages and calls it; it checks typeof window.__nativePdfQuiz === 'function' before it shows its Nova button (old website = no button). window.EXAMA_PDF_QUIZ = true. Nothing else changed; the web reader and generatePdfQuiz are untouched.
 Change 2026-12-01 (q): Run Monitor / profile feed: tapping the comment button only opens the comments; the keyboard opens when the text field is tapped (mpfToggle no longer focuses it; Reply still focuses the field).
 Change 2026-12-01 (p): Budget Manager / Budget Room search now matches the All / Income / Expense switcher: the search button is one more tab of the same track, and the search bar that slides over the tabs uses the same light track, border and 14px curve with a white 11px field inside (css bm-plus-css .bm-sbtn / .bm-sov / .bm-sf).
 Change 2026-12-01 (o): WALLET FIXES. (1) The Budget Manager green card CSS (global class wl-card, style wl-css) also styled the wallet card (it used the same class name); the wallet card is now class wl-wcard. (2) Coins are paid at once for every goal (run goal, 4 h session, exam score target / topper, Challenge Me day: +10, key chwin_YYYY-MM-DD, window.__wltChWin / __chWonDays); the wallet is kicked (window.__wltKick) whenever runs, sessions or results change. (3) FINES (absent run, absent Morning / Afternoon / Evening session, failed exam) are charged only after the day is over (evaluate / examCheck), no longer mid-day. (4) Reliability: a hung transaction or check can no longer freeze the live coins (wTimeout, busy watchdogs), the first check no longer gives up after 4 minutes and no longer needs an existing session. (5) Coin pushes: COIN_PUSH_ALWAYS (wallet code) sends a real push even while the app is open; ttl 6 h.
@@ -51489,6 +51490,40 @@ html.exk-anim .app-frame{animation-play-state:paused!important}
 
   W.exKbd = { show: function (e) { if (eligible(e)) showFor(e); }, hide: function () { hideKeyboard(true); }, isOpen: function () { return vis; }, height: function () { return H; },
     clips: function () { return clips.slice(); }, addClip: function (t) { return addClip(String(t), false); } };
+})();
+</script>
+<script id="native-pdf-quiz">
+/* NOVA QUIZ for the app's NATIVE PDF reader (2026-12-02).
+   The native reader (Flutter) renders the first pages to JPEG and calls window.__nativePdfQuiz({title,url,images}).
+   Same prompt + same engine + same quiz screen as the web reader's Nova button (generatePdfQuiz). */
+(function () {
+  'use strict';
+  var W = window, busy = false;
+  W.EXAMA_PDF_QUIZ = true;
+  W.__nativePdfQuiz = async function (o) {
+    if (busy) return { ok: false, error: 'busy' };
+    var imgs = (o && Array.isArray(o.images)) ? o.images.filter(function (s) { return typeof s === 'string' && s.length > 100; }) : [];
+    if (!imgs.length) {
+      try { W.showCustomAlert('Notice', 'No PDF pages were received. Please try again.', 'info'); } catch (e) { }
+      return { ok: false, error: 'no images' };
+    }
+    if (imgs.length > 5) imgs = imgs.slice(0, 5);
+    busy = true;
+    try { W.showLoader('NOVA is reading your PDF'); } catch (e) { }
+    try {
+      var prompt = 'Analyze these pages from the document. Generate exactly 30 multiple-choice questions based on the concepts, text, and diagrams found across these pages. Based on the overall topic, create a short, catchy title for this quiz.\n\nReturn strictly in this JSON format with no markdown blocks:\n{"quizTitle": "Generated Title Here", "questions": [{"question": "...", "options": ["A", "B", "C", "D"], "correctIndex": 0, "explanation": "..."}]}';
+      var topic = String((o && o.title) || '').trim() || 'Document';
+      await W.fetchMultiImageQuizFromGemini(prompt, topic + ' Quiz', imgs);
+      return { ok: true };
+    } catch (e) {
+      try { console.error('Native PDF quiz failed:', e); } catch (x) { }
+      try { W.showCustomAlert('Notice', 'Failed to process PDF pages: ' + ((e && e.message) ? e.message : e), 'info'); } catch (x) { }
+      return { ok: false, error: String((e && e.message) || e) };
+    } finally {
+      busy = false;
+      try { W.hideLoader(); } catch (e) { }
+    }
+  };
 })();
 </script>
 </body>
