@@ -14,6 +14,8 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-02 (n): TELEGRAM NO-DATA FIX. The first read of a video (64 KB) now waits 20 s, then reconnects to Telegram (new client, same saved login, resetClient) up to twice, instead of waiting 60 s on a stuck connection; thumbnails no longer download while a video is loading (they shared that connection and had no time limit); if Telegram still sends nothing the player stops (no pointless full download), names the Telegram server (DC) and shows a network test with a Try again button. Only the tg-lectures-js script changed.
+Change 2026-12-02 (m): TELEGRAM STREAM START: startup() reads only the first 64 KB to find where the index (moov) is; index at the end is read with 256 KB aligned requests (no repeated 1 MB blocks); while loading, the grey line under the title shows MB received and speed.
 Change 2026-12-02 (l): TELEGRAM STREAMING FOR MP4 WITH THE INDEX AT THE END: streamPlay() reads the moov box from the end of the file (mp4Scan, fetchBytes, tailStart), then streams from the start, so these videos no longer fall back to a full download. When streaming is really not possible the reason is shown as a small grey line under the title.
 Change 2026-12-02 (k): TELEGRAM PLAYER LOOK: a circle loader replaces the loading words (the technical steps are kept in a hidden element, errors still show); lectures are listed oldest first by default (button Oldest first / Newest first); the watch screen has Mark Completed and an Up next list like the Drive lecture player (Now playing / Completed / Play next / Lecture N, N/total done, Load more); the channel list has a progress bar (N / total done). Progress is still stored on this device only (exama_tg_prog_<mobile>).
 Change 2026-12-02 (j): TELEGRAM PLAYER PATIENCE: slow Telegram speed no longer triggers the fallback (the fallback uses the same connection, so it cannot be faster). Streaming now waits up to 60 s with no data / 60 s of silence / 4 min in total, and shows MB and speed while it waits.
@@ -51658,6 +51660,7 @@ const C = () => $('tg-dynamic-container');
 const hasSess = () => !!localStorage.getItem(key('sess'));
 
 function friendly(e) {
+  if (e && e.tgNote) return e.tgNote;
   const m = String((e && (e.errorMessage || e.message)) || e);
   if (!navigator.onLine) return 'No internet connection. Check your network and try again.';
   if (/SESSION_REVOKED|AUTH_KEY_UNREGISTERED|AUTH_KEY_DUPLICATED|USER_DEACTIVATED/.test(m)) return 'Your Telegram login expired. Please log in again.';
@@ -51761,6 +51764,12 @@ async function getClient() {
   return T.client;
 }
 async function drop() { try { if (T.client) await T.client.disconnect(); } catch (e) { } T.client = null; }
+async function resetClient() {   /* new connection to Telegram with the same saved login: a stuck second connection (the one that carries video data) is cleared this way */
+  const old = T.client; T.client = null;
+  try { if (old) await withTimeout(old.disconnect(), 5000, 'slow disconnect'); } catch (e) { }
+  const c = await getClient(); await withTimeout(c.connect(), 20000, 'TIMEOUT: could not reconnect to Telegram in 20 seconds.');
+  return c;
+}
 
 async function doLogin() {
   capture(); logs.length = 0;
@@ -51883,7 +51892,9 @@ function drawRows(rows) {
   (async () => {   /* small thumbnails, one at a time */
     for (const it of rows) {
       if (tok !== T.tok) return; if (it.thumb) continue;
-      try { const b = await T.client.downloadMedia(it.msg, { thumb: 0 }); if (b && b.length && tok === T.tok) { it.thumb = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })); const th = it.el.querySelector('.vx-th'); setTimeout(() => { const u = document.querySelector('#tgw-list [data-id="' + it.id + '"] .th'); if (u && !u.querySelector('img') && it.thumb) u.insertAdjacentHTML('afterbegin', '<img src="' + it.thumb + '" alt="">'); }, 0); th.insertAdjacentHTML('afterbegin', `<img src="${it.thumb}" alt="">`); } } catch (e) { }
+      while (W.__tgPlaying && tok === T.tok) await new Promise(r => setTimeout(r, 1500));   /* never compete with the video for the connection */
+      if (tok !== T.tok) return;
+      try { const b = await withTimeout(T.client.downloadMedia(it.msg, { thumb: 0 }), 15000, 'thumbnail timeout'); if (b && b.length && tok === T.tok) { it.thumb = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })); const th = it.el.querySelector('.vx-th'); setTimeout(() => { const u = document.querySelector('#tgw-list [data-id="' + it.id + '"] .th'); if (u && !u.querySelector('img') && it.thumb) u.insertAdjacentHTML('afterbegin', '<img src="' + it.thumb + '" alt="">'); }, 0); th.insertAdjacentHTML('afterbegin', `<img src="${it.thumb}" alt="">`); } } catch (e) { }
     }
   })();
 }
@@ -52002,17 +52013,48 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     for (const id in sbs) { q[id].length = 0; const sb = sbs[id]; while (sb.updating) await new Promise(res => sb.addEventListener('updateend', res, { once: true })); try { sb.remove(0, ms.duration || 1e9); } catch (e) { } while (sb.updating) await new Promise(res => sb.addEventListener('updateend', res, { once: true })); }
     if (my !== gen) return; mp4.start(); run(Math.floor(r.offset / 1048576) * 1048576, my);
   }
-  async function fetchBytes(from, to, my) {   /* bytes [from, to) of the file (Telegram wants 1 MB aligned requests) */
-    const out = new Uint8Array(to - from); let off = Math.floor(from / 1048576) * 1048576, filled = 0;
-    for await (const chunk of T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(off), requestSize: 1048576 })) {
-      if (my !== gen) throw new Error('cancelled');
-      const u = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength), a = Math.max(from, off), b = Math.min(to, off + u.length);
-      if (b > a) { out.set(u.subarray(a - off, b - off), a - from); filled += b - a; }
-      off += u.length; got += u.length; lastData = Date.now();
-      if (off >= to || !u.length) break;
-    }
+  let note = '';   /* shown in the grey line under the title while waiting */
+  const noData = m => Object.assign(new Error(m), { noData: true });
+  async function fetchOnce(from, to, my, rs, idle) {   /* one try at bytes [from, to); gives up (noData) when Telegram sends nothing for `idle` ms */
+    const out = new Uint8Array(to - from); let off = Math.floor(from / rs) * rs, filled = 0;
+    const itr = T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(off), requestSize: rs })[Symbol.asyncIterator]();
+    try {
+      for (; ;) {
+        const pend = itr.next(); pend.catch(() => { });
+        let tm; const r = await Promise.race([pend, new Promise((_, no) => { tm = setTimeout(() => no(noData('Telegram did not answer in ' + Math.round(idle / 1000) + ' s')), idle); })]); clearTimeout(tm);
+        if (my !== gen) throw new Error('cancelled');
+        if (!r || r.done) break;
+        const chunk = r.value, u = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength), a = Math.max(from, off), b = Math.min(to, off + u.length);
+        if (b > a) { out.set(u.subarray(a - off, b - off), a - from); filled += b - a; }
+        off += u.length; got += u.length; lastData = Date.now();
+        if (off >= to || !u.length) break;
+      }
+    } finally { try { if (itr.return) itr.return(); } catch (e) { } }
     if (filled < to - from) throw new Error('the video ended before its index was read');
     return out;
+  }
+  async function fetchBytes(from, to, my, rs = 1048576) {   /* bytes [from, to) of the file. No answer in 20 s: reconnect to Telegram (twice at most), then give up with a clear message */
+    let last;
+    for (let n = 0; n < 3; n++) {
+      if (my !== gen) throw new Error('cancelled');
+      if (n) {
+        note = 'Telegram did not answer. Reconnecting (' + n + ' of 2)...'; say(note);
+        try { await resetClient(); } catch (e) { last = Object.assign(e, { noData: true }); continue; }
+        if (my !== gen) throw new Error('cancelled');
+      }
+      try { const r = await fetchOnce(from, to, my, rs, n ? 25000 : 20000); note = ''; return r; }
+      catch (e) { if (!(e && e.noData)) throw e; last = e; }
+    }
+    throw last || noData('Telegram did not answer');
+  }
+  async function explain(e) {   /* say which Telegram server did not answer and whether this network can reach it */
+    let t = '';
+    try {
+      const r = await wsTest(), nm = ['', 'pluto', 'venus', 'aurora', 'vesta', 'flora'][doc.dcId] || '', mine = r.find(x => nm && x.indexOf(nm + ':') === 0) || '';
+      t = mine ? ' Test: ' + mine + '.' : '';
+      t += /OK$/.test(mine) ? ' The network can reach it, so try again in a minute. If it still fails, log out of Telegram in Lecture Hub and log in again.' : ' This network seems to block it: turn off any VPN or ad-blocker, or try mobile data, then press Try again.';
+    } catch (x) { }
+    e.tgNote = 'Telegram server ' + doc.dcId + ' (where this video is stored) did not answer.' + t;
   }
   async function tailStart(first, my) {   /* index (moov) is after the video data: read it from the end, then play from the start */
     const u8 = new Uint8Array(first), bx = mp4Scan(u8), md = bx.find(b => b.type === 'mdat'), total = it.size;
@@ -52020,7 +52062,7 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     say('Reading video info...');
     let pos = md.start + md.size, moov = null;
     for (let n = 0; n < 8 && !moov && pos + 8 <= total; n++) {
-      const h = await fetchBytes(pos, Math.min(pos + 16, total), my), dv = new DataView(h.buffer, h.byteOffset, h.byteLength);
+      const h = await fetchBytes(pos, Math.min(pos + 16, total), my, 262144), dv = new DataView(h.buffer, h.byteOffset, h.byteLength);
       let sz = dv.getUint32(0); const ty = String.fromCharCode(h[4], h[5], h[6], h[7]);
       if (sz === 1 && h.length >= 16) sz = dv.getUint32(8) * 4294967296 + dv.getUint32(12);
       if (sz < 8) break;
@@ -52028,25 +52070,33 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     }
     if (!moov || moov.size > 96 * 1048576 || moov.start + moov.size > total) throw new Error('this video has its index at the end of the file and it could not be read');
     moovSize = moov.size;
-    const mv = await fetchBytes(moov.start, moov.start + moov.size, my); if (my !== gen) return;
+    const mv = await fetchBytes(moov.start, moov.start + moov.size, my, 262144); if (my !== gen) return;
     const ab = mv.buffer.slice(mv.byteOffset, mv.byteOffset + mv.byteLength); ab.fileStart = moov.start; mp4.appendBuffer(ab);
     if (!info) throw new Error('the video index at the end of the file could not be read');
     const dur = info.duration ? info.duration / info.timescale : it.dur;
     await restart(resumeT > 5 && dur && resumeT < dur - 5 ? resumeT : 0);
   }
+  async function startup(my) {   /* look at the first 64 KB: index at the front = stream from 0; index at the end = read it from the end first */
+    try {
+      const head = await fetchBytes(0, Math.min(65536, it.size || 65536), my, 65536);
+      if (mp4Layout(head) !== 'end') { run(0, my); return; }
+      const hb = head.buffer.slice(head.byteOffset, head.byteOffset + head.byteLength); hb.fileStart = 0; layoutChecked = true; mp4.appendBuffer(hb);
+      await tailStart(hb, my);
+    } catch (e) { if (my === gen) { if (e && e.noData) await explain(e); bad(e); } }
+  }
   v.addEventListener('seeking', () => { if (info && !inBuf(v, v.currentTime)) restart(v.currentTime); });
-  const started = () => { if (!settled) { settled = true; onOk(); } dropOverlay(); };
+  const started = () => { if (!settled) { settled = true; onOk(); } dropOverlay(); const n = $('tgw-dl'); if (n && /^Loading/.test(n.textContent)) n.textContent = ''; };
   ['loadeddata', 'canplay', 'playing'].forEach(ev => v.addEventListener(ev, started));
   v.addEventListener('error', () => bad(new Error('Video error ' + (v.error ? v.error.code + ' ' + (v.error.message || '') : ''))));
   const clear = () => clearInterval(wd);
   const wd = setInterval(() => {
     const now = Date.now(), diag = ' Step: ' + stage + '. ' + mb(got) + ' MB in ' + Math.round((now - t0) / 1000) + ' s (' + spd() + ')' + (moovSize ? ', index ' + mb(moovSize) + ' MB' : '') + ', ' + segs + ' parts, player ' + v.readyState;
-    if (!got && now - t0 > 60000) bad(new Error('Telegram sent no data in 60 s.' + diag));
+    if (!settled && now - t0 > 12000) { const n = $('tgw-dl'); if (n) n.textContent = note || ('Loading... ' + mb(got) + ' MB received (' + spd() + ')'); } if (!got && now - t0 > 100000) bad(noData('Telegram sent no data in 100 s.' + diag));
     else if (got && now - lastData > 60000) bad(new Error('Telegram stopped sending data for 60 s.' + diag));
     else if (now - t0 > 240000) bad(new Error('Streaming did not start in 4 minutes.' + diag));
   }, 2000);
   first.then(clear, clear);
-  say('Connecting to Telegram...'); run(0, ++gen);
+  say('Connecting to Telegram server ' + doc.dcId + '...'); startup(++gen);
   await first;
 }
 function cleanupStream() {
@@ -52067,12 +52117,16 @@ async function play(it) {
   T.curIt = it; paintDone(); renderUpNext(it); { const ix = T.items.indexOf(it); if (!T.done && ix >= T.items.length - 3) loadPage().then(() => { if (T.curIt === it) renderUpNext(it); }); }
   location.hash = 'tg-watch';
   try {
-    let ok = false, why = '';
-    try { await streamPlay(it, cb); ok = true; } catch (e) { cleanupStream(); why = friendly(e); }   /* streaming failed: use download-then-play */
+    let ok = false, why = '', nd = false;
+    try { await streamPlay(it, cb); ok = true; } catch (e) { cleanupStream(); why = friendly(e); nd = !!(e && e.noData); }   /* streaming failed: use download-then-play */
     if (cb.isCanceled) return;
+    if (!ok && nd) {   /* Telegram sends nothing: the full download would use the same connection and hang too */
+      $('tg-player-container').innerHTML = '<div class="tg-dl">Could not reach Telegram for this video.<br>' + esc(why) + '<br><button id="tg-retry" style="margin-top:8px;padding:9px 20px;border:0;border-radius:99px;background:#f87171;color:#fff;font-weight:700">Try again</button></div>';
+      $('tg-retry').onclick = () => play(it); return;
+    }
     if (!ok) {
       if (it.size > 500 * 1048576 && !(await W.showCustomConfirm('Large video', 'This video is ' + fmtSize(it.size) + '. It must download fully before it plays. Continue?', 'Continue', 'Cancel', 'warning'))) { W.tgCloseWatch(); return; }
-      $('tg-player-container').innerHTML = OVERLAY; T.play.full = true; if (why) { console.info('[tg] streaming off: ' + why); const n = $('tgw-dl'); if (n) n.textContent = 'Streaming is not available for this video: ' + why.slice(0, 130); } cb(0, 0);
+      $('tg-player-container').innerHTML = OVERLAY; T.play.full = true; if (why) { console.info('[tg] streaming off: ' + why); const n = $('tgw-dl'); if (n) n.textContent = 'Streaming is not available for this video: ' + why.slice(0, 260); } cb(0, 0);
       tcb = Date.now(); const buf = await T.client.downloadMedia(it.msg, { progressCallback: cb });
       if (cb.isCanceled || !buf) return;
       T.play.url = URL.createObjectURL(new Blob([buf], { type: it.mime || 'video/mp4' }));
