@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-02 (g): TELEGRAM PLAYER FIX: streaming was always "off" with the error "Cannot cast Document to any kind of InputFileLocation". streamPlay() passed the raw Document to client.iterDownload; it now passes an InputDocumentFileLocation (id, accessHash, fileReference) and the document's dcId. Only streamPlay() changed.
 Change 2026-12-02 (f): TELEGRAM LECTURES PLAYER v2: the video now PLAYS WHILE IT DOWNLOADS (MediaSource + mp4box.js from jsDelivr, GramJS iterDownload in 512 KB chunks, about 60 s buffered ahead, seeking to a part not yet downloaded restarts the download from there). If streaming is not possible (no MediaSource, codec not supported, moov atom at the end of the file, library not loaded) it automatically falls back to the old download-then-play. Existing lectures untouched.
 Change 2026-12-02 (e): TELEGRAM LECTURES: students can NO LONGER rename channels (pen and rename sheet removed; localStorage exama_tg_lbl_<mobile> is no longer used). The admin gives each channel its name when adding it (asked once, prefilled with the Telegram name) and can change it later with the pen in the admin screen. Students see only that name.
 Change 2026-12-02 (d): TELEGRAM LECTURES POLISH: clearer error messages (offline, expired Telegram login, lost channel access, missing video); an expired or revoked Telegram session is wiped and the student is asked to log in again; thumbnail blob URLs are freed when leaving a channel; screen stays awake while a Telegram lecture plays (guarded, optional). No change to YouTube / Drive lectures.
@@ -51903,6 +51904,8 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   const MP4 = await loadMp4Box(), bi = T.lib.helpers && T.lib.helpers.returnBigInt;
   if (!bi || !T.client.iterDownload) throw new Error('streaming not available in this library');
   const doc = it.msg.media.document, ms = new MediaSource(), mp4 = MP4.createFile(), sbs = {}, q = {};
+  /* iterDownload needs an InputFileLocation, not a Document (a raw Document gives "Cannot cast Document to any kind of InputFileLocation"). Built here with the same Api as the client, plus the file's own data centre. */
+  const fileLoc = new T.lib.Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
   let info = null, gen = 0, dead = false, settled = false, onOk, onBad, got = 0;
   const first = new Promise((a, b) => { onOk = a; onBad = b; });
   const bad = e => { if (dead) return; if (!settled) { settled = true; onBad(e); } else { const d = $('tgw-dl'); if (d) d.textContent = friendly(e); } };
@@ -51938,7 +51941,7 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   async function run(from, my) {   /* download in order, a little ahead of the playhead (never the whole file in memory) */
     let off = from;
     try {
-      for await (const chunk of T.client.iterDownload({ file: doc, offset: bi(off), requestSize: 524288 })) {
+      for await (const chunk of T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(off), requestSize: 524288 })) {
         if (my !== gen) return;
         const ab = chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength); ab.fileStart = off; off += ab.byteLength; got = Math.max(got, off);
         mp4.appendBuffer(ab); cb(got, it.size);
