@@ -14,16 +14,6 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
-Change 2026-12-02 (p): TELEGRAM SMALLER PIECES. On a phone a single 1 MB request got no answer for 60 s while 256 KB requests worked, so the video and its index are now read as 6 requests of 256 KB at the same time (run, fetchPar); the grey diagnostic line also shows the last request's size and time and how many requests are running. Only the tg-lectures-js script changed.
-Change 2026-12-02 (o): TELEGRAM SPEED. The video is now downloaded with 4 requests of 1 MB in flight at the same time (run(), pieces are still appended in order; a slow piece is retried once), and a large video index (moov at the end) is read the same way (fetchPar). Before, one 1 MB request waited for the previous one, so the speed was limited by the round trip to Telegram. Only the tg-lectures-js script changed.
-Change 2026-12-02 (n): TELEGRAM NO-DATA FIX. The first read of a video (64 KB) now waits 20 s, then reconnects to Telegram (new client, same saved login, resetClient) up to twice, instead of waiting 60 s on a stuck connection; thumbnails no longer download while a video is loading (they shared that connection and had no time limit); if Telegram still sends nothing the player stops (no pointless full download), names the Telegram server (DC) and shows a network test with a Try again button. Only the tg-lectures-js script changed.
-Change 2026-12-02 (m): TELEGRAM STREAM START: startup() reads only the first 64 KB to find where the index (moov) is; index at the end is read with 256 KB aligned requests (no repeated 1 MB blocks); while loading, the grey line under the title shows MB received and speed.
-Change 2026-12-02 (l): TELEGRAM STREAMING FOR MP4 WITH THE INDEX AT THE END: streamPlay() reads the moov box from the end of the file (mp4Scan, fetchBytes, tailStart), then streams from the start, so these videos no longer fall back to a full download. When streaming is really not possible the reason is shown as a small grey line under the title.
-Change 2026-12-02 (k): TELEGRAM PLAYER LOOK: a circle loader replaces the loading words (the technical steps are kept in a hidden element, errors still show); lectures are listed oldest first by default (button Oldest first / Newest first); the watch screen has Mark Completed and an Up next list like the Drive lecture player (Now playing / Completed / Play next / Lecture N, N/total done, Load more); the channel list has a progress bar (N / total done). Progress is still stored on this device only (exama_tg_prog_<mobile>).
-Change 2026-12-02 (j): TELEGRAM PLAYER PATIENCE: slow Telegram speed no longer triggers the fallback (the fallback uses the same connection, so it cannot be faster). Streaming now waits up to 60 s with no data / 60 s of silence / 4 min in total, and shows MB and speed while it waits.
-Change 2026-12-02 (i): TELEGRAM PLAYER SPEED: streaming no longer gives up after a fixed 30 s; it waits while data keeps arriving (stops after 20 s of silence, 25 s with no data, 90 s in total). The screen shows MB downloaded, the size of the video index and the speed in MB/s (also on the normal download). Chunks are 1 MB (Telegram maximum).
-Change 2026-12-02 (h): TELEGRAM PLAYER DIAGNOSTICS: streamPlay() now shows its step on screen, detects at once a video whose index (moov) is at the end of the file (cannot stream, falls back immediately), reports player errors, nudges the player over a small gap at the start, and gives up after 15 s with no data / 30 s without a picture, naming the step reached.
-Change 2026-12-02 (g): TELEGRAM PLAYER FIX: streaming was always "off" with the error "Cannot cast Document to any kind of InputFileLocation". streamPlay() passed the raw Document to client.iterDownload; it now passes an InputDocumentFileLocation (id, accessHash, fileReference) and the document's dcId. Only streamPlay() changed.
 Change 2026-12-02 (f): TELEGRAM LECTURES PLAYER v2: the video now PLAYS WHILE IT DOWNLOADS (MediaSource + mp4box.js from jsDelivr, GramJS iterDownload in 512 KB chunks, about 60 s buffered ahead, seeking to a part not yet downloaded restarts the download from there). If streaming is not possible (no MediaSource, codec not supported, moov atom at the end of the file, library not loaded) it automatically falls back to the old download-then-play. Existing lectures untouched.
 Change 2026-12-02 (e): TELEGRAM LECTURES: students can NO LONGER rename channels (pen and rename sheet removed; localStorage exama_tg_lbl_<mobile> is no longer used). The admin gives each channel its name when adding it (asked once, prefilled with the Telegram name) and can change it later with the pen in the admin screen. Students see only that name.
 Change 2026-12-02 (d): TELEGRAM LECTURES POLISH: clearer error messages (offline, expired Telegram login, lost channel access, missing video); an expired or revoked Telegram session is wiped and the student is asked to log in again; thumbnail blob URLs are freed when leaving a channel; screen stays awake while a Telegram lecture plays (guarded, optional). No change to YouTube / Drive lectures.
@@ -7802,12 +7792,7 @@ html.is-tablet #feature-doc-view .gd-hero{padding-top:calc(max(2.25rem,env(safe-
                         <h2 id="tgw-title" class="vx-title">Lecture</h2>
                         <p id="tgw-note" class="tg-note"></p>
                         <p id="tgw-dl" class="tg-note" style="color:#64748b"></p>
-                        <div class="vx-btns" style="margin-top:10px"><button id="tgw-done" type="button" class="vx-act"><i id="tgw-done-i" class="fa-regular fa-circle"></i><span id="tgw-done-t">Mark Completed</span></button></div>
                     </div>
-                </div>
-                <div class="vx-side no-scrollbar">
-                    <div class="vx-sh"><h4>Up next</h4><span id="tgw-prog"></span></div>
-                    <div id="tgw-list" class="vx-pls"></div>
                 </div>
             </div>
         </div>
@@ -51627,15 +51612,6 @@ html.exk-anim .app-frame{animation-play-state:paused!important}
 #tg-watch-view .tg-dl{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#fff;font-size:13px;padding:20px;text-align:center}
 #tg-watch-view .tg-bar{width:70%;max-width:320px;height:8px;border-radius:99px;background:rgba(255,255,255,.18);overflow:hidden}
 #tg-watch-view .tg-bar i{display:block;height:100%;width:0;background:#f87171;transition:width .2s}
-#tg-watch-view .tg-hid{display:none}
-#tg-watch-view .tg-ring{position:relative;width:56px;height:56px}
-#tg-watch-view .tg-ring svg{width:100%;height:100%;transform:rotate(-90deg);animation:tgSpin .9s linear infinite}
-#tg-watch-view .tg-ring.det svg{animation:none}
-#tg-watch-view .tg-ring circle{fill:none;stroke-width:3.5}
-#tg-watch-view .tg-ring .bg{stroke:rgba(255,255,255,.16)}
-#tg-watch-view .tg-ring .fg{stroke:#f87171;stroke-linecap:round;stroke-dasharray:125.66;stroke-dashoffset:94.2;transition:stroke-dashoffset .25s}
-#tg-watch-view .tg-ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff}
-@keyframes tgSpin{from{transform:rotate(-90deg)}to{transform:rotate(270deg)}}
 #tg-lectures-view .tg-adm{align-items:center;gap:8px}
 #tg-lectures-view .tg-adm.off{opacity:.55}
 #tg-lectures-view .tg-act{display:flex;gap:4px;flex:none}
@@ -51657,12 +51633,11 @@ const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } cat
 const fmtDur = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 const fmtSize = b => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : (b / 1048576).toFixed(b >= 1e7 ? 0 : 1) + ' MB';
 const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, r) => setTimeout(() => r(new Error(msg)), ms))]);
-const T = { mob: null, lib: null, client: null, chans: [], ch: null, items: [], order: 'old', q: '', done: false, busy: false, tok: 0, play: null, err: '', total: 0, curIt: null };
+const T = { mob: null, lib: null, client: null, chans: [], ch: null, items: [], order: 'new', q: '', done: false, busy: false, tok: 0, play: null, err: '' };
 const C = () => $('tg-dynamic-container');
 const hasSess = () => !!localStorage.getItem(key('sess'));
 
 function friendly(e) {
-  if (e && e.tgNote) return e.tgNote;
   const m = String((e && (e.errorMessage || e.message)) || e);
   if (!navigator.onLine) return 'No internet connection. Check your network and try again.';
   if (/SESSION_REVOKED|AUTH_KEY_UNREGISTERED|AUTH_KEY_DUPLICATED|USER_DEACTIVATED/.test(m)) return 'Your Telegram login expired. Please log in again.';
@@ -51766,12 +51741,6 @@ async function getClient() {
   return T.client;
 }
 async function drop() { try { if (T.client) await T.client.disconnect(); } catch (e) { } T.client = null; }
-async function resetClient() {   /* new connection to Telegram with the same saved login: a stuck second connection (the one that carries video data) is cleared this way */
-  const old = T.client; T.client = null;
-  try { if (old) await withTimeout(old.disconnect(), 5000, 'slow disconnect'); } catch (e) { }
-  const c = await getClient(); await withTimeout(c.connect(), 20000, 'TIMEOUT: could not reconnect to Telegram in 20 seconds.');
-  return c;
-}
 
 async function doLogin() {
   capture(); logs.length = 0;
@@ -51852,11 +51821,11 @@ function renderGrid() {
 const prog = () => jget(key('prog'), {});
 function openChannel(ch) {
   try { history.pushState({ tgch: ch.id }, '', location.href); } catch (e) { }
-  freeThumbs(); C().onclick = null; Object.assign(T, { ch, items: [], order: 'old', q: '', done: false, busy: false, total: 0 }); T.tok++;
+  freeThumbs(); C().onclick = null; Object.assign(T, { ch, items: [], order: 'new', q: '', done: false, busy: false }); T.tok++;
   head(chLabel(ch), 'Channel Lectures');
-  C().innerHTML = '<div class="vx-prog" id="tg-prog" style="margin:0 2px 12px' + (W.currentRole === 'admin' ? ';display:none' : '') + '"><span id="tg-progt"></span><div class="vx-bar" id="tg-progb"><i style="width:0"></i></div></div><div class="tg-tools"><input id="tg-q" placeholder="Search videos" enterkeyhint="search" data-native-kb="1"><button id="tg-ord">Oldest first</button></div><div class="tg-list" id="tg-lst"></div><div id="tg-mr"></div>'; updateProgress();
+  C().innerHTML = '<div class="tg-tools"><input id="tg-q" placeholder="Search videos" enterkeyhint="search" data-native-kb="1"><button id="tg-ord">Newest</button></div><div class="tg-list" id="tg-lst"></div><div id="tg-mr"></div>';
   $('tg-q').onkeydown = e => { if (e.key === 'Enter') { T.q = e.target.value.trim(); resetList(); } };
-  $('tg-ord').onclick = () => { T.order = T.order === 'new' ? 'old' : 'new'; $('tg-ord').textContent = T.order === 'new' ? 'Newest first' : 'Oldest first'; resetList(); };
+  $('tg-ord').onclick = () => { T.order = T.order === 'new' ? 'old' : 'new'; $('tg-ord').textContent = T.order === 'new' ? 'Newest' : 'Oldest'; resetList(); };
   loadPage();
 }
 function resetList() { T.items = []; T.done = false; T.tok++; $('tg-lst').innerHTML = ''; $('tg-mr').innerHTML = ''; loadPage(); }
@@ -51867,7 +51836,7 @@ async function loadPage() {
     const o = { limit: 30, filter: new T.lib.Api.InputMessagesFilterVideo() };
     if (T.q) o.search = T.q; if (T.order === 'old') o.reverse = true;
     const last = T.items[T.items.length - 1]; if (last) o.offsetId = last.id;
-    const msgs = await T.client.getMessages(T.ch.ent, o); if (msgs && msgs.total) T.total = msgs.total;
+    const msgs = await T.client.getMessages(T.ch.ent, o);
     if (tok !== T.tok) { T.busy = false; return; }
     const add = [];
     for (const m of msgs) {
@@ -51876,7 +51845,7 @@ async function loadPage() {
       add.push({ id: m.id, msg: m, mime: d.mimeType, size: Number(d.size || 0), dur: va ? va.duration : 0, title: ((m.message || '').split('\n')[0].trim() || 'Video ' + m.id).slice(0, 140) });
     }
     T.items.push(...add); if (msgs.length < 30) T.done = true;
-    drawRows(add); updateProgress();
+    drawRows(add);
     $('tg-mr').innerHTML = T.done ? (T.items.length ? '' : '<div class="tg-empty">No videos found.</div>') : '<button class="tg-more" id="tg-mb">Load more</button>';
     if ($('tg-mb')) $('tg-mb').onclick = loadPage;
   } catch (e) { if (checkDead(e)) { T.busy = false; drop(); return renderGrid(); } $('tg-mr').innerHTML = '<div class="tg-empty">' + esc(friendly(e)) + '</div>'; }
@@ -51894,13 +51863,11 @@ function drawRows(rows) {
   (async () => {   /* small thumbnails, one at a time */
     for (const it of rows) {
       if (tok !== T.tok) return; if (it.thumb) continue;
-      while (W.__tgPlaying && tok === T.tok) await new Promise(r => setTimeout(r, 1500));   /* never compete with the video for the connection */
-      if (tok !== T.tok) return;
-      try { const b = await withTimeout(T.client.downloadMedia(it.msg, { thumb: 0 }), 15000, 'thumbnail timeout'); if (b && b.length && tok === T.tok) { it.thumb = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })); const th = it.el.querySelector('.vx-th'); setTimeout(() => { const u = document.querySelector('#tgw-list [data-id="' + it.id + '"] .th'); if (u && !u.querySelector('img') && it.thumb) u.insertAdjacentHTML('afterbegin', '<img src="' + it.thumb + '" alt="">'); }, 0); th.insertAdjacentHTML('afterbegin', `<img src="${it.thumb}" alt="">`); } } catch (e) { }
+      try { const b = await T.client.downloadMedia(it.msg, { thumb: 0 }); if (b && b.length && tok === T.tok) { it.thumb = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })); const th = it.el.querySelector('.vx-th'); th.insertAdjacentHTML('afterbegin', `<img src="${it.thumb}" alt="">`); } } catch (e) { }
     }
   })();
 }
-function redrawRows() { if (!T.ch || !$('tg-lst')) return; const all = T.items.slice(); $('tg-lst').innerHTML = ''; drawRows(all); updateProgress(); }
+function redrawRows() { if (!T.ch || !$('tg-lst')) return; const all = T.items.slice(); $('tg-lst').innerHTML = ''; drawRows(all); }
 
 /* ---------- player v2: plays while it downloads (MediaSource + mp4box, like Telegram). If that is not possible it downloads fully, then plays. ---------- */
 const MP4BOX_URLS = ['https://cdn.jsdelivr.net/npm/mp4box@0.5.2/dist/mp4box.all.min.js', 'https://cdn.jsdelivr.net/npm/mp4box@0.5.3/dist/mp4box.all.min.js'];
@@ -51914,7 +51881,7 @@ async function loadMp4Box() {
 const inBuf = (v, t) => { const b = v.buffered; for (let i = 0; i < b.length; i++) if (t >= b.start(i) - 0.05 && t <= b.end(i)) return true; return false; };
 const aheadSec = v => { const b = v.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) <= v.currentTime + 0.3 && b.end(i) >= v.currentTime) return b.end(i) - v.currentTime; return 0; };
 const dropOverlay = () => { const o = $('tg-player-container').querySelector('.tg-dl'); if (o) o.remove(); };
-const OVERLAY = '<div class="tg-dl"><div class="tg-ring" id="tg-ring"><svg viewBox="0 0 48 48"><circle class="bg" cx="24" cy="24" r="20"></circle><circle class="fg" id="tg-pb" cx="24" cy="24" r="20"></circle></svg><b id="tg-pp"></b></div><div id="tg-pt" class="tg-hid"></div></div>';
+const OVERLAY = '<div class="tg-dl"><div id="tg-pt">Preparing video...</div><div class="tg-bar"><i id="tg-pb"></i></div><div id="tg-pp">0%</div></div>';
 
 function makePlayer(it, src, type, resumeHere) {   /* the hub's video.js, same options as the lecture player */
   const ch = T.ch, box = $('tg-player-container'), old = box.querySelector('.video-js'); if (old) old.remove();
@@ -51922,44 +51889,21 @@ function makePlayer(it, src, type, resumeHere) {   /* the hub's video.js, same o
   const pl = videojs('tg-vjs', { autoplay: true, fluid: false, responsive: true, playbackRates: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], userActions: { hotkeys: true },
     controlBar: { playToggle: true, volumePanel: { inline: false }, currentTimeDisplay: true, timeDivider: true, durationDisplay: true, progressControl: true, playbackRateMenuButton: true, pictureInPictureToggle: !ch.noforwards, fullscreenToggle: true },
     sources: [{ type, src }] });
-  const k = ch.id + '_' + it.id; let lastSave = 0, autoMarked = false;
+  const k = ch.id + '_' + it.id; let lastSave = 0;
   pl.ready(function () { const el = pl.tech_ && pl.tech_.el_; if (el && ch.noforwards) { el.setAttribute('controlsList', 'nodownload noremoteplayback'); el.disablePictureInPicture = true; el.oncontextmenu = () => false; } });
   if (resumeHere) pl.on('loadedmetadata', () => { const t = (prog()[k] || {}).t || 0, d = pl.duration(); if (t > 5 && d && t < d - 5) pl.currentTime(t); });
-  pl.on('timeupdate', () => { const n = Date.now(), d = pl.duration(); if (n - lastSave < 3000 || !d) return; lastSave = n; const P = prog(), o = P[k] || {}; const had = !!o.w; o.t = pl.currentTime(); if (o.t / d >= .9 && !autoMarked) { o.w = 1; autoMarked = true; } P[k] = o; jset(key('prog'), P); if (o.w && !had) afterProgress(); });
-  pl.on('ended', () => { const P = prog(); P[k] = { t: 0, w: 1 }; jset(key('prog'), P); afterProgress(); });
+  pl.on('timeupdate', () => { const n = Date.now(), d = pl.duration(); if (n - lastSave < 3000 || !d) return; lastSave = n; const P = prog(), o = P[k] || {}; o.t = pl.currentTime(); if (o.t / d >= .9) o.w = 1; P[k] = o; jset(key('prog'), P); });
+  pl.on('ended', () => { const P = prog(); P[k] = { t: 0, w: 1 }; jset(key('prog'), P); });
   return pl;
 }
 
-function mp4Scan(u8) {   /* top-level boxes that are visible in this chunk: [{type, start, size}] */
-  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), out = []; let p = 0;
-  while (p + 8 <= u8.length) {
-    let size = dv.getUint32(p); const type = String.fromCharCode(u8[p + 4], u8[p + 5], u8[p + 6], u8[p + 7]);
-    if (size === 1) { if (p + 16 > u8.length) { out.push({ type, start: p, size: 0 }); break; } size = dv.getUint32(p + 8) * 4294967296 + dv.getUint32(p + 12); }
-    out.push({ type, start: p, size }); if (size < 8) break; p += size;
-  }
-  return out;
-}
-function mp4Layout(u8) {   /* 'front' = index (moov / moof) before the video data = can stream; 'end' = video data first, index at the end = cannot stream; '?' = unknown */
-  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength); let p = 0; mp4Layout.moov = 0;
-  while (p + 8 <= u8.length) {
-    let size = dv.getUint32(p); const type = String.fromCharCode(u8[p + 4], u8[p + 5], u8[p + 6], u8[p + 7]);
-    if (type === 'moov' || type === 'moof') { mp4Layout.moov = p + size; return 'front'; } if (type === 'mdat') return 'end';
-    if (size === 1) { if (p + 16 > u8.length) return '?'; size = dv.getUint32(p + 8) * 4294967296 + dv.getUint32(p + 12); } else if (size === 0) return '?';
-    if (size < 8) return '?'; p += size;
-  }
-  return '?';
-}
 async function streamPlay(it, cb) {   /* resolves when the first frame is ready; throws if streaming cannot work (the caller then falls back) */
   const P = T.play, ch = T.ch, sleep = ms => new Promise(r => setTimeout(r, ms));
   if (!(W.MediaSource && MediaSource.isTypeSupported) || !/mp4|quicktime/i.test(it.mime || 'video/mp4')) throw new Error('streaming not supported here');
   const MP4 = await loadMp4Box(), bi = T.lib.helpers && T.lib.helpers.returnBigInt;
   if (!bi || !T.client.iterDownload) throw new Error('streaming not available in this library');
   const doc = it.msg.media.document, ms = new MediaSource(), mp4 = MP4.createFile(), sbs = {}, q = {};
-  /* iterDownload needs an InputFileLocation, not a Document (a raw Document gives "Cannot cast Document to any kind of InputFileLocation"). Built here with the same Api as the client, plus the file's own data centre. */
-  const fileLoc = new T.lib.Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
-  let info = null, gen = 0, dead = false, settled = false, onOk, onBad, got = 0, segs = 0, stage = 'starting', layoutChecked = false;
-  const say = t => { stage = t; const e = $('tg-pt'); if (e) e.textContent = t; };
-  let moovSize = 0, lastData = Date.now(); const t0 = Date.now(), mb = n => (n / 1048576).toFixed(1), spd = () => (got / 1048576 / Math.max(1, (Date.now() - t0) / 1000)).toFixed(2) + ' MB/s';
+  let info = null, gen = 0, dead = false, settled = false, onOk, onBad, got = 0;
   const first = new Promise((a, b) => { onOk = a; onBad = b; });
   const bad = e => { if (dead) return; if (!settled) { settled = true; onBad(e); } else { const d = $('tgw-dl'); if (d) d.textContent = friendly(e); } };
   P.stop = () => { dead = true; gen++; };
@@ -51968,22 +51912,21 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   await new Promise(r => pl.ready(r));
   const v = pl.tech_ && pl.tech_.el_; if (!v) throw new Error('no video element');
   await new Promise((a, b) => { if (ms.readyState === 'open') return a(); ms.addEventListener('sourceopen', a, { once: true }); setTimeout(() => b(new Error('media source did not open')), 8000); });
-  const fixStart = () => { try { const b = v.buffered; if (v.readyState < 2 && b.length && b.start(0) > v.currentTime && b.start(0) - v.currentTime < 5) v.currentTime = b.start(0) + 0.01; } catch (e) { } };
   const resumeT = ((prog()[ch.id + '_' + it.id] || {}).t) || 0;
   const trim = () => { for (const id in sbs) { const sb = sbs[id]; if (!sb.updating && v.currentTime > 40) { try { sb.remove(0, v.currentTime - 30); } catch (e) { } } } };
   const pump = id => {
     const sb = sbs[id]; if (!sb || sb.updating || !q[id].length || ms.readyState === 'closed') return;
-    try { sb.appendBuffer(q[id][0]); q[id].shift(); segs++; } catch (e) { if (e && e.name === 'QuotaExceededError') trim(); else bad(e); }
+    try { sb.appendBuffer(q[id][0]); q[id].shift(); } catch (e) { if (e && e.name === 'QuotaExceededError') trim(); else bad(e); }
   };
   mp4.onError = bad;
   mp4.onReady = i => {
     try {
-      info = i; say('Starting playback...'); const dur = i.duration ? i.duration / i.timescale : it.dur; if (dur) ms.duration = dur;
+      info = i; const dur = i.duration ? i.duration / i.timescale : it.dur; if (dur) ms.duration = dur;
       for (const tr of i.tracks) {
         if (!tr.video && !tr.audio) continue;
         const mime = (tr.video ? 'video' : 'audio') + '/mp4; codecs="' + tr.codec + '"';
         if (!MediaSource.isTypeSupported(mime)) throw new Error('This phone cannot play the codec ' + tr.codec);
-        const sb = ms.addSourceBuffer(mime); sbs[tr.id] = sb; q[tr.id] = []; sb.addEventListener('updateend', () => { pump(tr.id); fixStart(); }); sb.addEventListener('error', () => bad(new Error('The player rejected the video data')));
+        const sb = ms.addSourceBuffer(mime); sbs[tr.id] = sb; q[tr.id] = []; sb.addEventListener('updateend', () => pump(tr.id));
         mp4.setSegmentOptions(tr.id, tr.id, { nbSamples: 100 });
       }
       mp4.initializeSegmentation().forEach(x => q[x.id].push(x.buffer));
@@ -51992,40 +51935,14 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
     } catch (e) { bad(e); }
   };
   mp4.onSegment = (id, user, buf, n) => { q[id].push(buf); pump(id); try { mp4.releaseUsedSamples(id, n); } catch (e) { } };
-  async function run(from, my) {   /* download in order, a little ahead of the playhead (never the whole file in memory). Several 1 MB pieces are asked for at once, so a slow round trip no longer limits the speed. */
-    const total = it.size || 0; if (!total) return runSeq(from, my);
-    const CH = 262144, CONC = 6, pend = []; let next = from;
-    const launch = o => {
-      const to = Math.min(o + CH, total), one = () => fetchOnce(o, to, my, CH, 30000);
-      const p = one().catch(e => { if (e && e.noData && my === gen) return one(); throw e; }); p.catch(() => { }); return { o, p };
-    };
-    try {
-      while (pend.length < CONC && next < total) { pend.push(launch(next)); next += CH; }
-      while (pend.length) {
-        const cur = pend.shift(), u = await cur.p; if (my !== gen) return;
-        const ab = u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength); ab.fileStart = cur.o; const off = cur.o + ab.byteLength;
-        let tail = false; if (!layoutChecked && ab.fileStart === 0) { layoutChecked = true; tail = mp4Layout(new Uint8Array(ab)) === 'end'; moovSize = mp4Layout.moov || 0; }
-        mp4.appendBuffer(ab); cb(got, it.size); if (tail) { await tailStart(ab, my); return; } if (!info) say('Reading video info... ' + mb(got) + (moovSize ? ' / ' + mb(moovSize) : '') + ' MB (' + spd() + ')'); else if (!settled) say('Starting playback... ' + mb(got) + ' MB (' + spd() + ')');
-        if (!info && !moovSize && off > 24 * 1048576) throw new Error('This video cannot be streamed (needs full download)');
-        while (my === gen && info && (aheadSec(v) > 60 || Object.values(q).some(x => x.length > 30))) await sleep(500);
-        if (my !== gen) return;
-        if (next < total) { pend.push(launch(next)); next += CH; }
-      }
-      if (my !== gen) return;
-      mp4.flush();
-      while (my === gen && (Object.values(q).some(x => x.length) || Object.values(sbs).some(s => s.updating))) await sleep(250);
-      if (my === gen && ms.readyState === 'open') { try { ms.endOfStream(); } catch (e) { } }
-    } catch (e) { if (my === gen) bad(e); }
-  }
-  async function runSeq(from, my) {   /* download in order, a little ahead of the playhead (never the whole file in memory) */
+  async function run(from, my) {   /* download in order, a little ahead of the playhead (never the whole file in memory) */
     let off = from;
     try {
-      for await (const chunk of T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(off), requestSize: 1048576 })) {
+      for await (const chunk of T.client.iterDownload({ file: doc, offset: bi(off), requestSize: 524288 })) {
         if (my !== gen) return;
-        const ab = chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength); ab.fileStart = off; off += ab.byteLength; got = Math.max(got, off); lastData = Date.now();
-        let tail = false; if (!layoutChecked && ab.fileStart === 0) { layoutChecked = true; tail = mp4Layout(new Uint8Array(ab)) === 'end'; moovSize = mp4Layout.moov || 0; }
-        mp4.appendBuffer(ab); cb(got, it.size); if (tail) { await tailStart(ab, my); return; } if (!info) say('Reading video info... ' + mb(got) + (moovSize ? ' / ' + mb(moovSize) : '') + ' MB (' + spd() + ')'); else if (!settled) say('Starting playback... ' + mb(got) + ' MB (' + spd() + ')');
-        if (!info && !moovSize && off > 24 * 1048576) throw new Error('This video cannot be streamed (needs full download)');
+        const ab = chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength); ab.fileStart = off; off += ab.byteLength; got = Math.max(got, off);
+        mp4.appendBuffer(ab); cb(got, it.size);
+        if (!info && off > 24 * 1048576) throw new Error('This video cannot be streamed (needs full download)');
         while (my === gen && info && (aheadSec(v) > 60 || Object.values(q).some(x => x.length > 30))) await sleep(500);
         if (my !== gen) return;
       }
@@ -52038,105 +51955,12 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   async function restart(t) {   /* user jumped to a part that is not downloaded yet: continue from there */
     const my = ++gen; mp4.stop(); const r = mp4.seek(t, true);
     for (const id in sbs) { q[id].length = 0; const sb = sbs[id]; while (sb.updating) await new Promise(res => sb.addEventListener('updateend', res, { once: true })); try { sb.remove(0, ms.duration || 1e9); } catch (e) { } while (sb.updating) await new Promise(res => sb.addEventListener('updateend', res, { once: true })); }
-    if (my !== gen) return; mp4.start(); run(Math.floor(r.offset / 1048576) * 1048576, my);
-  }
-  let note = '', inflight = 0, lastMs = 0, lastKB = 0;   /* note: shown in the grey line under the title while waiting; the rest is for the diagnostic line */
-  const noData = m => Object.assign(new Error(m), { noData: true });
-  async function fetchOnce(from, to, my, rs, idle) {   /* one try at bytes [from, to); gives up (noData) when Telegram sends nothing for `idle` ms */
-    const out = new Uint8Array(to - from); let off = Math.floor(from / rs) * rs, filled = 0; const ts = Date.now(); inflight++;
-    const itr = T.client.iterDownload({ file: fileLoc, dcId: doc.dcId, offset: bi(off), requestSize: rs })[Symbol.asyncIterator]();
-    try {
-      for (; ;) {
-        const pend = itr.next(); pend.catch(() => { });
-        let tm; const r = await Promise.race([pend, new Promise((_, no) => { tm = setTimeout(() => no(noData('Telegram did not answer in ' + Math.round(idle / 1000) + ' s')), idle); })]); clearTimeout(tm);
-        if (my !== gen) throw new Error('cancelled');
-        if (!r || r.done) break;
-        const chunk = r.value, u = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength), a = Math.max(from, off), b = Math.min(to, off + u.length);
-        if (b > a) { out.set(u.subarray(a - off, b - off), a - from); filled += b - a; }
-        off += u.length; got += u.length; lastData = Date.now(); lastMs = lastData - ts; lastKB = Math.round(u.length / 1024);
-        if (off >= to || !u.length) break;
-      }
-    } finally { inflight--; try { if (itr.return) itr.return(); } catch (e) { } }
-    if (filled < to - from) throw new Error('the video ended before its index was read');
-    return out;
-  }
-  async function fetchBytes(from, to, my, rs = 1048576) {   /* bytes [from, to) of the file. No answer in 20 s: reconnect to Telegram (twice at most), then give up with a clear message */
-    let last;
-    for (let n = 0; n < 3; n++) {
-      if (my !== gen) throw new Error('cancelled');
-      if (n) {
-        note = 'Telegram did not answer. Reconnecting (' + n + ' of 2)...'; say(note);
-        try { await resetClient(); } catch (e) { last = Object.assign(e, { noData: true }); continue; }
-        if (my !== gen) throw new Error('cancelled');
-      }
-      try { const r = await fetchOnce(from, to, my, rs, n ? 25000 : 20000); note = ''; return r; }
-      catch (e) { if (!(e && e.noData)) throw e; last = e; }
-    }
-    throw last || noData('Telegram did not answer');
-  }
-  async function fetchPar(from, to, my, conc = 6) {   /* bytes [from, to) read by several 256 KB requests at once (used for a large video index) */
-    const CH = 262144, out = new Uint8Array(to - from), parts = []; let k = 0;
-    for (let o = Math.floor(from / CH) * CH; o < to; o += CH) parts.push(o);
-    const worker = async () => {
-      while (k < parts.length) {
-        const o = parts[k++], a = Math.max(from, o), b = Math.min(to, o + CH); let u;
-        try { u = await fetchOnce(a, b, my, CH, 30000); } catch (e) { if (e && e.noData && my === gen) u = await fetchOnce(a, b, my, CH, 30000); else throw e; }
-        out.set(u, a - from);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(conc, parts.length) }, worker));
-    return out;
-  }
-  async function explain(e) {   /* say which Telegram server did not answer and whether this network can reach it */
-    let t = '';
-    try {
-      const r = await wsTest(), nm = ['', 'pluto', 'venus', 'aurora', 'vesta', 'flora'][doc.dcId] || '', mine = r.find(x => nm && x.indexOf(nm + ':') === 0) || '';
-      t = mine ? ' Test: ' + mine + '.' : '';
-      t += /OK$/.test(mine) ? ' The network can reach it, so try again in a minute. If it still fails, log out of Telegram in Lecture Hub and log in again.' : ' This network seems to block it: turn off any VPN or ad-blocker, or try mobile data, then press Try again.';
-    } catch (x) { }
-    e.tgNote = 'Telegram server ' + doc.dcId + ' (where this video is stored) did not answer.' + t;
-  }
-  async function tailStart(first, my) {   /* index (moov) is after the video data: read it from the end, then play from the start */
-    const u8 = new Uint8Array(first), bx = mp4Scan(u8), md = bx.find(b => b.type === 'mdat'), total = it.size;
-    if (!md || md.size < 8 || !total) throw new Error('this video has its index at the end of the file and it could not be located');
-    say('Reading video info...');
-    let pos = md.start + md.size, moov = null;
-    for (let n = 0; n < 8 && !moov && pos + 8 <= total; n++) {
-      const h = await fetchBytes(pos, Math.min(pos + 16, total), my, 262144), dv = new DataView(h.buffer, h.byteOffset, h.byteLength);
-      let sz = dv.getUint32(0); const ty = String.fromCharCode(h[4], h[5], h[6], h[7]);
-      if (sz === 1 && h.length >= 16) sz = dv.getUint32(8) * 4294967296 + dv.getUint32(12);
-      if (sz < 8) break;
-      if (ty === 'moov') moov = { start: pos, size: sz }; else pos += sz;
-    }
-    if (!moov || moov.size > 96 * 1048576 || moov.start + moov.size > total) throw new Error('this video has its index at the end of the file and it could not be read');
-    moovSize = moov.size;
-    const mv = await fetchPar(moov.start, moov.start + moov.size, my); if (my !== gen) return;
-    const ab = mv.buffer.slice(mv.byteOffset, mv.byteOffset + mv.byteLength); ab.fileStart = moov.start; mp4.appendBuffer(ab);
-    if (!info) throw new Error('the video index at the end of the file could not be read');
-    const dur = info.duration ? info.duration / info.timescale : it.dur;
-    await restart(resumeT > 5 && dur && resumeT < dur - 5 ? resumeT : 0);
-  }
-  async function startup(my) {   /* look at the first 64 KB: index at the front = stream from 0; index at the end = read it from the end first */
-    try {
-      const head = await fetchBytes(0, Math.min(65536, it.size || 65536), my, 65536);
-      if (mp4Layout(head) !== 'end') { run(0, my); return; }
-      const hb = head.buffer.slice(head.byteOffset, head.byteOffset + head.byteLength); hb.fileStart = 0; layoutChecked = true; mp4.appendBuffer(hb);
-      await tailStart(hb, my);
-    } catch (e) { if (my === gen) { if (e && e.noData) await explain(e); bad(e); } }
+    if (my !== gen) return; mp4.start(); run(Math.floor(r.offset / 524288) * 524288, my);
   }
   v.addEventListener('seeking', () => { if (info && !inBuf(v, v.currentTime)) restart(v.currentTime); });
-  const started = () => { if (!settled) { settled = true; onOk(); } dropOverlay(); const n = $('tgw-dl'); if (n && /^Loading/.test(n.textContent)) n.textContent = ''; };
-  ['loadeddata', 'canplay', 'playing'].forEach(ev => v.addEventListener(ev, started));
-  v.addEventListener('error', () => bad(new Error('Video error ' + (v.error ? v.error.code + ' ' + (v.error.message || '') : ''))));
-  const clear = () => clearInterval(wd);
-  const wd = setInterval(() => {
-    const now = Date.now(), diag = ' Step: ' + stage + '. ' + mb(got) + ' MB in ' + Math.round((now - t0) / 1000) + ' s (' + spd() + ')' + (moovSize ? ', index ' + mb(moovSize) + ' MB' : '') + ', ' + segs + ' parts, player ' + v.readyState + ', last request ' + lastKB + ' KB in ' + (lastMs / 1000).toFixed(1) + ' s, ' + inflight + ' running';
-    if (!settled && now - t0 > 12000) { const n = $('tgw-dl'); if (n) n.textContent = note || ('Loading... ' + mb(got) + ' MB received (' + spd() + ')'); } if (!got && now - t0 > 100000) bad(noData('Telegram sent no data in 100 s.' + diag));
-    else if (got && now - lastData > 60000) bad(new Error('Telegram stopped sending data for 60 s.' + diag));
-    else if (now - t0 > 240000) bad(new Error('Streaming did not start in 4 minutes.' + diag));
-  }, 2000);
-  first.then(clear, clear);
-  say('Connecting to Telegram server ' + doc.dcId + '...'); startup(++gen);
+  v.addEventListener('loadeddata', () => { if (!settled) { settled = true; onOk(); } dropOverlay(); });
+  const clear = () => clearTimeout(timer), timer = setTimeout(() => bad(new Error('Streaming did not start')), 45000); first.then(clear, clear);
+  run(0, ++gen);
   await first;
 }
 function cleanupStream() {
@@ -52148,26 +51972,20 @@ function cleanupStream() {
 async function play(it) {
   const ch = T.ch;
   disposePlayer();
-  let tcb = Date.now();
-  const cb = (r, t) => { if (!T.play || !T.play.full || !(Number(r) > 0)) return; const p = Number(t) ? Math.min(100, Number(r) / Number(t) * 100) : 0, c = $('tg-pb'), e = $('tg-pp'), g = $('tg-ring'); if (g) g.classList.add('det'); if (c) c.style.strokeDashoffset = String(125.66 * (1 - p / 100)); if (e) e.textContent = Math.round(p) + '%'; };
+  const cb = (r, t) => { const p = Number(t) ? Math.min(100, Number(r) / Number(t) * 100) : 0, b = $('tg-pb'); if (b) { b.style.width = p + '%'; $('tg-pp').textContent = Math.round(p) + '%'; } const d = $('tgw-dl'); if (d) d.textContent = p < 100 ? 'Downloaded ' + Math.round(p) + '%' : ''; };
   cb.isCanceled = false; T.play = { cb, url: '', pl: null }; W.__tgPlaying = true;
   $('tgw-title').textContent = it.title; $('tgw-ch').textContent = chLabel(ch); $('tgw-dl').textContent = '';
   $('tgw-note').textContent = ch.noforwards ? 'Watch only: this channel does not allow saving or sharing.' : '';
   $('tg-player-container').innerHTML = OVERLAY;
-  T.curIt = it; paintDone(); renderUpNext(it); { const ix = T.items.indexOf(it); if (!T.done && ix >= T.items.length - 3) loadPage().then(() => { if (T.curIt === it) renderUpNext(it); }); }
   location.hash = 'tg-watch';
   try {
-    let ok = false, why = '', nd = false;
-    try { await streamPlay(it, cb); ok = true; } catch (e) { cleanupStream(); why = friendly(e); nd = !!(e && e.noData); }   /* streaming failed: use download-then-play */
+    let ok = false, why = '';
+    try { await streamPlay(it, cb); ok = true; } catch (e) { cleanupStream(); why = friendly(e); }   /* streaming failed: use download-then-play */
     if (cb.isCanceled) return;
-    if (!ok && nd) {   /* Telegram sends nothing: the full download would use the same connection and hang too */
-      $('tg-player-container').innerHTML = '<div class="tg-dl">Could not reach Telegram for this video.<br>' + esc(why) + '<br><button id="tg-retry" style="margin-top:8px;padding:9px 20px;border:0;border-radius:99px;background:#f87171;color:#fff;font-weight:700">Try again</button></div>';
-      $('tg-retry').onclick = () => play(it); return;
-    }
     if (!ok) {
       if (it.size > 500 * 1048576 && !(await W.showCustomConfirm('Large video', 'This video is ' + fmtSize(it.size) + '. It must download fully before it plays. Continue?', 'Continue', 'Cancel', 'warning'))) { W.tgCloseWatch(); return; }
-      $('tg-player-container').innerHTML = OVERLAY; T.play.full = true; if (why) { console.info('[tg] streaming off: ' + why); const n = $('tgw-dl'); if (n) n.textContent = 'Streaming is not available for this video: ' + why.slice(0, 260); } cb(0, 0);
-      tcb = Date.now(); const buf = await T.client.downloadMedia(it.msg, { progressCallback: cb });
+      $('tg-player-container').innerHTML = OVERLAY; $('tg-pt').textContent = 'Downloading video...' + (why ? ' (streaming off: ' + why.slice(0, 70) + ')' : ''); cb(0, 1);
+      const buf = await T.client.downloadMedia(it.msg, { progressCallback: cb });
       if (cb.isCanceled || !buf) return;
       T.play.url = URL.createObjectURL(new Blob([buf], { type: it.mime || 'video/mp4' }));
       if (W.__exLib) { try { await W.__exLib('videojs'); } catch (e) { } }
@@ -52176,46 +51994,6 @@ async function play(it) {
     }
     try { if (navigator.wakeLock && T.play) T.play.wl = await navigator.wakeLock.request('screen'); } catch (e) { }
   } catch (e) { checkDead(e); if (!cb.isCanceled) $('tg-player-container').innerHTML = '<div class="tg-dl">Could not load this video.<br>' + esc(friendly(e)) + '</div>'; }
-}
-/* ---------- progress, Mark Completed and Up next (same look as the Drive lecture player) ---------- */
-const dkey = x => T.ch.id + '_' + x.id;
-function doneCount() { if (!T.ch) return 0; const pre = T.ch.id + '_', P = prog(); let n = 0; for (const k in P) if (k.indexOf(pre) === 0 && P[k] && P[k].w) n++; return n; }
-function totalCount() { return Math.max(Number(T.ch && T.ch.total) || 0, T.total || 0, T.items.length); }
-function updateProgress() {
-  const t = $('tg-progt'), b = $('tg-progb'); if (!t || !b || !T.ch) return;
-  const tot = totalCount(), n = Math.min(doneCount(), tot), pc = tot ? Math.round(n / tot * 100) : 0;
-  t.innerHTML = '<b>' + n + '</b> / ' + tot + ' done · ' + pc + '%';
-  b.className = 'vx-bar' + (pc === 100 ? ' ok' : ''); if (b.firstElementChild) b.firstElementChild.style.width = pc + '%';
-}
-function paintDone() {
-  const it = T.curIt, b = $('tgw-done'); if (!b || !it || !T.ch) return;
-  const d = !!(prog()[dkey(it)] || {}).w;
-  b.style.display = W.currentRole === 'admin' ? 'none' : '';
-  b.className = 'vx-act' + (d ? ' is-done' : ''); $('tgw-done-i').className = d ? 'fa-solid fa-circle-check' : 'fa-regular fa-circle'; $('tgw-done-t').textContent = d ? 'Completed' : 'Mark Completed';
-  if (!b.__bound) { b.__bound = true; b.onclick = toggleDone; }
-}
-function toggleDone() {
-  const it = T.curIt; if (!it || !T.ch) return; const P = prog(), k = dkey(it), o = P[k] || {};
-  if (o.w) delete o.w; else o.w = 1; P[k] = o; jset(key('prog'), P); afterProgress();
-}
-function afterProgress() { paintDone(); if (T.curIt) renderUpNext(T.curIt); updateProgress(); }
-function renderUpNext(cur) {
-  const list = $('tgw-list'), pt = $('tgw-prog'); if (!list || !pt || !T.ch || !cur) return;
-  const items = T.items, P = prog(), dn = x => !!(P[dkey(x)] || {}).w, tot = totalCount(), nDone = Math.min(doneCount(), tot);
-  pt.textContent = nDone + '/' + tot + ' done';
-  const nxt = items.find(x => x !== cur && !dn(x));
-  let h = (tot && nDone >= tot) ? '<div class="vx-fin"><i class="fa-solid fa-trophy"></i><div>All lectures completed. Nice work!</div></div>' : '';
-  items.forEach((x, i) => {
-    const c = x.id === cur.id, d = dn(x), p = P[dkey(x)] || {};
-    const sub = c ? 'Now playing' : d ? 'Completed' : x === nxt ? 'Play next' : (p.t > 5 && x.dur ? 'Resume ' + fmtDur(p.t) : 'Lecture ' + (i + 1));
-    h += '<div class="vx-pl' + (c ? ' cur' : '') + (d ? ' done' : '') + '" data-id="' + x.id + '"><div class="th">' + (x.thumb ? '<img src="' + x.thumb + '" alt="">' : '') +
-      (c ? '<em><i class="fa-solid fa-play"></i></em>' : d ? '<em><i class="fa-solid fa-check"></i></em>' : '') + '</div><div style="min-width:0"><div class="t">' + esc(x.title) + '</div><small>' + sub + (x.dur ? ' · ' + fmtDur(x.dur) : '') + '</small></div></div>';
-  });
-  if (!T.done) h += '<button type="button" class="vx-act" id="tgw-more" style="margin:8px auto;display:flex">Load more lectures</button>';
-  list.innerHTML = h;
-  list.onclick = e => { const r = e.target.closest && e.target.closest('.vx-pl'); if (!r) return; const x = T.items.find(y => String(y.id) === r.dataset.id); if (x && x !== T.curIt) play(x); };
-  const m = $('tgw-more'); if (m) m.onclick = async () => { m.disabled = true; await loadPage(); if (T.curIt) renderUpNext(T.curIt); };
-  const c = list.querySelector('.cur'); if (c && c.scrollIntoView && window.innerWidth >= 900) c.scrollIntoView({ block: 'nearest' });
 }
 function disposePlayer() {
   const p = T.play; T.play = null; W.__tgPlaying = false; if (!p) return;
