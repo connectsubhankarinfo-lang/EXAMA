@@ -14,7 +14,8 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
-Change 2026-12-04 (ah): TELEGRAM FAST READER (speed): every piece used to go down ONE connection to the file's Telegram data centre. New tgRead(media, offset, size) (block "(ah) FAST READER", after function drop) is a drop-in for iterDownload that spreads the pieces over up to 4 connections to the SAME data centre (the file cannot be split over different data centres, but several connections to its own one are allowed; this is how FastTelethon works). Used by streaming (getNet: pieces in flight 3 -> up to 8, so the video index at the end of a file also loads faster), next-lecture prefetch, warm connection (also opens the extra connections before the tap) and Save for offline (up to 8 pieces in flight, was 4; more workers join as each connection opens). SAFE: any error on a piece = that piece is read the old way (iterDownload); FLOOD from Telegram or 10 errors in a row switch it off until reload; the first pieces use the old way while the extra connections open. The Download text now also shows the speed, e.g. "Downloading 40% . 120 of 300 MB . 3.2 MB/s" (dlSpd). Console: tgFastInfo() -> { on, connections, mbps, failures }. To change: localStorage exama_tg_fast = '0' (off) or '2'..'8' (connections). NOT tested against live Telegram when written: it uses client._borrowExportedSender(dc, false, undefined, index) and client.invoke(request, sender) from GramJS 2.26; if the library ignores the index it just uses one connection (no gain, no harm).
+Change 2026-12-04 (ai): TELEGRAM DOWNLOAD SPEED: the number of pieces read at the same time is now adaptive (OFF_START 6 -> up to OFF_PAR 12 pieces, each piece = 2 requests of 512 KB, so up to 24 requests in flight); it grows by 1 after every 6 good pieces and is halved (minimum 3) after any failed try, so it backs off by itself if Telegram slows the account (FLOOD_WAIT). Before: fixed 4 pieces. To tune: OFF_START / OFF_PAR in script tg-lectures-js.
+Change 2026-12-04 (ah): TELEGRAM STREAM + DOWNLOAD HARDENING: (1) GramJS caps ONE upload.getFile request at 512 KB, so every 1 MB read (download pieces, end-of-file video index, index prefetch) was two requests one after the other; new function tgRead sends the 512 KB requests at the same time (about 2x faster saving and index reading); (2) a fresh file link (getMessages) is fetched before streaming starts, because Telegram file links expire (FILE_REFERENCE_EXPIRED) and a lecture opened from an old list failed; (3) if streaming AND the full-download fallback both fail, the screen now also shows the streaming reason; (4) extra fallbacks for the Telegram library (esm.sh ?standalone) and for mp4box (unpkg, cdnjs).
 Change 2026-12-03 (ag): TELEGRAM PLAYER, DOWNLOAD BUTTON = NO STREAMING: when Download is tapped on the lecture that is open, the stream is stopped (cleanupStream: no more play-while-downloading, no next-lecture index prefetch), the position is kept, the player area shows a spinner + "Downloading N% . X of Y MB" (function offOv, flag st.ov) and the WHOLE connection goes to the download. When it finishes the lecture plays from the saved copy; if the download is stopped or fails, streaming starts again. Opening a lecture that is downloading right now shows the same progress instead of streaming it. The download itself is still saved in 1 MB pieces (OFF_PAR at a time) so it can continue after a break and does not need the whole video in memory.
 Change 2026-12-03 (af): DOWNLOADS SCREEN: swipe left to delete is back on every saved row (red dustbin behind the row, no per-row button), Delete all is back as ONE dustbin icon in the header (asks to confirm, hidden when the list is empty); a running download keeps its own dustbin button (stops it and deletes what was saved). TELEGRAM PLAYER: Download and Mark Completed now sit on their own line (.tg-acts) below the channel row, half width each.
 Change 2026-12-03 (ae): DOWNLOADS SCREEN + SAVED LECTURE PLAYER + FASTER / RESILIENT SAVING: (1) Downloads screen: the Delete all button, the Stop button and the swipe are gone; every row (saved or still running) has ONE dustbin button (asks to confirm; on a running row it stops the download and deletes what was saved). (2) A tap on a saved row now opens the SAME player as the Telegram lectures (video.js, gestures, full screen, Up next with the saved lectures of that channel, Mark Completed, position remembered); function dlPlay builds a temporary offline channel (T.ch / T.up with off:true) and calls play(); offClose (from the hashchange handler) puts the real channel screen back and shows the Downloads list again. Feed (Drive) saved lectures use the same player as the channel 'Saved lectures' (ids from offHash). The meta of a new save also stores chId, chName, nf, dur, mid (old saves still work, the channel name is then 'Saved lecture'). (3) SPEED: OFF_PAR = 4 requests in flight per download (was 2); each lecture is read from its own Telegram data centre automatically, so several lectures at the same time use several data centres in parallel; ONE file cannot be split over several data centres (it exists on one). (4) BACKGROUND: a piece that fails while the phone is offline waits for the network (offWait) and is tried again without using up its retries; while the app is in the background a piece gets 10 tries instead of 4 (it does NOT wait for the app to come back); the screen lock is taken again when the app returns. A TRUE background download (app closed / screen off) still needs the native app part (dl.notif handler + foreground service, rule 4, FLUTTER_CONNECT.md).
@@ -51889,7 +51890,7 @@ html.exk-anim .app-frame{animation-play-state:paused!important}
    The Telegram login (session) is kept ONLY in this device's localStorage (exama_tg_sess_<mobile>). It is never sent to Firebase and never logged. */
 const TG_API = { id: 34147211, hash: '14ba69d3eeb3755f5cf5a404bc084986' };
 const TG_FALLBACK = [{ ref: 'RBE_S', title: 'RBE_S', label: '' }];   /* used until channels exist in Firestore tg_channels */
-const TG_LIBS = ['https://esm.sh/telegram@2.26.22?bundle', 'https://esm.sh/telegram@2?bundle', 'https://cdn.jsdelivr.net/npm/telegram@2.26.22/+esm'];
+const TG_LIBS = ['https://esm.sh/telegram@2.26.22?bundle', 'https://esm.sh/telegram@2?bundle', 'https://cdn.jsdelivr.net/npm/telegram@2.26.22/+esm', 'https://esm.sh/telegram@2.26.22?standalone'];
 const W = window, $ = id => document.getElementById(id), esc = x => W.escHtml(x);
 const mob = () => String(W.loggedInMobile || 'anon');
 const key = n => 'exama_tg_' + n + '_' + mob();
@@ -52011,56 +52012,6 @@ async function getClient() {
   return T.client;
 }
 async function drop() { try { if (T.client) await T.client.disconnect(); } catch (e) { } T.client = null; }
-
-/* ---------- (ah) FAST READER: several connections to the SAME Telegram data centre ----------
-   A file lives on ONE data centre, but Telegram lets you open several connections to it and read different parts on each (this is how FastTelethon gets its speed). Before, every piece went down ONE connection, so speed was capped by that single connection.
-   tgRead(media, offset, size) is a drop-in for T.client.iterDownload({ file, offset, requestSize }) and yields ONE piece. It spreads the pieces over up to FR.n connections (default 4; localStorage exama_tg_fast: '0' = off, '2'..'8' = number of connections).
-   On ANY error it falls back to the old iterDownload for that piece, so it is never worse than before. A FLOOD answer from Telegram switches it off until the page is reloaded. 10 errors in a row also switch it off.
-   Console: tgFastInfo() shows { on, connections, mbps, failures }. Used by: streaming (getNet), video index reading, saving for offline (offStart), next-lecture prefetch, warm connection. */
-const FR = { n: 4, off: false, k: 0, bad: 0, pool: new Map(), cl: null, win: [], lg: 0 };
-try { const s = localStorage.getItem('exama_tg_fast'); if (s === '0') FR.off = true; else if (/^[2-8]$/.test(s || '')) FR.n = +s; } catch (e) { }
-const frMax = () => { let m = 0; FR.pool.forEach(p => { m = Math.max(m, p.ready.length); }); return FR.off ? 0 : m; };
-const frWorkers = base => { const m = frMax(); return m >= 2 ? Math.min(8, Math.max(base, m * 2)) : base; };   /* requests in flight: 2 per connection, never fewer than before */
-W.tgFastInfo = () => { const now = Date.now(), w = FR.win.filter(x => now - x[0] < 8000), b = w.reduce((a, x) => a + x[1], 0), sp = w.length ? Math.max(1, (now - w[0][0]) / 1000) : 0; return { on: !FR.off, connections: frMax(), mbps: sp ? +(b / sp / 1048576).toFixed(2) : 0, failures: FR.bad }; };
-const frCount = n => { const now = Date.now(); FR.win.push([now, n]); if (FR.win.length > 400) FR.win.splice(0, 200); FR.bad = 0; if (now - FR.lg > 5000) { FR.lg = now; try { console.log('[tg-fast]', JSON.stringify(W.tgFastInfo())); } catch (e) { } } };
-const frCall = (c, req, s) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error('FASTTIMEOUT')), 25000); c.invoke(req, s).then(r => { clearTimeout(t); ok(r); }, e => { clearTimeout(t); no(e); }); });
-function frPool(dc) {   /* the connections for one data centre are opened in the background; pieces use them as soon as each one is ready */
-  if (FR.off) return { ready: [] };
-  const c = T.client; if (!c) return { ready: [] };
-  if (FR.cl !== c) { FR.cl = c; FR.pool.clear(); FR.bad = 0; }   /* a new login = new connections */
-  let p = FR.pool.get(dc); if (p) return p;
-  p = { ready: [] }; FR.pool.set(dc, p);
-  if (typeof c._borrowExportedSender !== 'function') { FR.off = true; console.warn('[tg-fast] this library version has no extra connections: using the normal way'); return p; }
-  for (let i = 0; i < FR.n; i++) (async () => {
-    try { const s = await c._borrowExportedSender(dc, false, undefined, i); if (s && p.ready.indexOf(s) < 0 && FR.pool.get(dc) === p) p.ready.push(s); }   /* a library that ignores the index gives the same connection again: it is kept once, nothing breaks */
-    catch (e) { console.warn('[tg-fast] extra connection', i, 'failed:', String(e && e.message || e).slice(0, 80)); }
-  })();
-  return p;
-}
-function frFail(dc, p, s, e) {
-  const m = String(e && e.message || e); FR.bad++;
-  console.warn('[tg-fast] one piece failed, reading it the normal way:', m.slice(0, 90));
-  if (/FLOOD|wait of \d+ seconds/i.test(m) || (e && e.seconds)) { FR.off = true; console.warn('[tg-fast] Telegram asked to slow down: extra connections are off until the page is reloaded'); return; }
-  if (/FILE_REFERENCE|CANCEL/.test(m)) return;   /* not the connection's fault */
-  const i = p.ready.indexOf(s); if (i >= 0) p.ready.splice(i, 1);   /* drop the broken connection; if none is left a new set is opened on the next piece */
-  if (!p.ready.length && FR.pool.get(dc) === p) FR.pool.delete(dc);
-  if (FR.bad >= 10) { FR.off = true; console.warn('[tg-fast] switched off after repeated errors'); }
-}
-async function* tgRead(media, o, size) {
-  const c = T.client, L = T.lib, A = L && L.Api, bi = L && L.helpers && L.helpers.returnBigInt, doc = media && media.document;
-  if (!FR.off && c && A && bi && doc && doc.dcId && doc.accessHash !== undefined && A.upload && A.upload.GetFile && A.InputDocumentFileLocation) {
-    const p = frPool(doc.dcId);
-    if (p.ready.length) {
-      const s = p.ready[FR.k++ % p.ready.length];
-      try {
-        const loc = new A.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' });
-        const r = await frCall(c, new A.upload.GetFile({ location: loc, offset: bi(o), limit: size }), s);
-        if (r && r.bytes && r.bytes.length) { frCount(r.bytes.length); yield r.bytes; return; }
-      } catch (e) { frFail(doc.dcId, p, s, e); }
-    }
-  }
-  for await (const x of c.iterDownload({ file: media, offset: bi ? bi(o) : o, requestSize: size })) yield x;   /* the old way: also used for the first pieces while the extra connections are still opening */
-}
 
 async function doLogin() {
   capture(); logs.length = 0;
@@ -52238,7 +52189,7 @@ function drawRows(rows) {
 function redrawRows() { if (!T.ch || !$('tg-lst')) return; const all = T.items.slice(); $('tg-lst').innerHTML = ''; drawRows(all); }
 
 /* ---------- player v2: plays while it downloads (MediaSource + mp4box, like Telegram). If that is not possible it downloads fully, then plays. ---------- */
-const MP4BOX_URLS = ['https://cdn.jsdelivr.net/npm/mp4box@0.5.2/dist/mp4box.all.min.js', 'https://cdn.jsdelivr.net/npm/mp4box@0.5.3/dist/mp4box.all.min.js'];
+const MP4BOX_URLS = ['https://cdn.jsdelivr.net/npm/mp4box@0.5.2/dist/mp4box.all.min.js', 'https://cdn.jsdelivr.net/npm/mp4box@0.5.3/dist/mp4box.all.min.js', 'https://unpkg.com/mp4box@0.5.2/dist/mp4box.all.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/mp4box/0.5.2/mp4box.all.min.js'];
 async function loadMp4Box() {
   if (W.MP4Box) return W.MP4Box;
   for (const u of MP4BOX_URLS) {
@@ -52359,7 +52310,7 @@ async function tgPrefetchIdx(up, nx, isDead) {   /* read the first chunk + layou
   const key = up.chId + '_' + nx.id + '_' + nx.size; if (await tgIdxHas(key)) return;
   const bi = T.lib.helpers && T.lib.helpers.returnBigInt; if (!bi || !T.client.iterDownload) return;
   let msg = nx.msg; if (Date.now() - nx.ft > 540000) { const r = await T.client.getMessages(up.ent, { ids: [nx.id] }); if (!r || !r[0] || !r[0].media) return; msg = r[0]; }
-  const ic = tgIcNew(key, null), one = async (o, z) => { for await (const c of tgRead(msg.media, o, z)) return new Uint8Array(c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength)); return new Uint8Array(0); };
+  const ic = tgIcNew(key, null), one = async (o, z) => { for await (const c of T.client.iterDownload({ file: msg.media, offset: bi(o), requestSize: z })) return new Uint8Array(c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength)); return new Uint8Array(0); };
   const c0 = await one(0, 524288); if (isDead() || !c0.byteLength) return;
   if (mp4Top(c0, 0).some(b => b.t === 'moov' && b.s + b.z <= c0.byteLength)) return;   /* index at the start: it starts fast anyway */
   ic.put('0', c0);
@@ -52367,7 +52318,7 @@ async function tgPrefetchIdx(up, nx, isDead) {   /* read the first chunk + layou
   const bx = await mp4Scan(c0, nx.size, f4), kind = mp4Kind(bx), mv = bx.find(b => b.t === 'moov'); if (isDead()) return;
   if (kind === 'tail' && mv && mv.z <= 16 * 1048576) {
     const PZ = 1048576, ts = Math.floor(mv.s / PZ) * PZ, n = Math.ceil((mv.s + mv.z - ts) / PZ);
-    for (let i = 0; i < n; i++) { if (isDead()) return; const o = ts + i * PZ, u = await one(o, PZ); if (!u.byteLength || (u.byteLength < PZ && o + u.byteLength < nx.size)) return; ic.put('p' + o, u); }
+    for (let i = 0; i < n; i++) { if (isDead()) return; const o = ts + i * PZ, u = await tgRead(msg.media, o, Math.min(PZ, nx.size - o), nx.size); if (!u.byteLength || (u.byteLength < PZ && o + u.byteLength < nx.size)) return; ic.put('p' + o, u); }
   } else if (kind !== 'fast') return;
   ic.save();
 }
@@ -52417,7 +52368,6 @@ async function tgWarmUp(msg) {
   const bi = T.lib && T.lib.helpers && T.lib.helpers.returnBigInt; if (!bi || !T.client.iterDownload) return;
   tgWarm.busy = true;
   try { for await (const c of T.client.iterDownload({ file: msg.media, offset: bi(0), requestSize: 4096 })) break; } catch (e) { }
-  try { const d = msg.media.document; if (d && d.dcId && !FR.off) { const p = frPool(d.dcId); for (let i = 0; i < p.ready.length; i++) for await (const c of tgRead(msg.media, 0, 4096)) break; } } catch (e) { }   /* (ah) open the extra connections before the tap, and keep each one alive with its own tiny read */
   tgWarm.busy = false;
 }
 setInterval(() => { try { if (T.ch && T.items && T.items.length && !W.__tgPlaying && document.visibilityState !== 'hidden') tgWarmUp(T.items[0].msg); } catch (e) { } }, 20000);
@@ -52464,13 +52414,13 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
   };
   mp4.onSegment = (id, user, buf, n) => { segs++; q[id].push(buf); pump(id); try { mp4.releaseUsedSamples(id, n); } catch (e) { } };
   const stage = t => { const e = $('tg-pt'); if (e) e.textContent = t; };
-  const getNet = (o, size) => tgRead(it.msg.media, o, size);   /* (ah) fast reader: several connections, falls back to iterDownload */
+  const getNet = (o, size) => T.client.iterDownload({ file: it.msg.media, offset: bi(o), requestSize: size });
   const getAt = async function* (o, size) {   /* the saved first chunk comes at once, the rest from Telegram */
     if (o === 0 && size === 524288 && ic.has('0')) { const c = ic.get('0'); yield c; o = c.byteLength; }
     const pend = []; let nx = o;   /* (z) keep up to 3 requests in flight (1 until the file layout is known) so the connection is never idle between chunks */
     const fire = () => { const q = nx; nx += size; const p = (async () => { for await (const c of getNet(q, size)) return c; return null; })(); p.catch(() => { }); pend.push(p); };
     for (;;) {
-      while (pend.length < ((vTried && (info || vd)) ? frWorkers(3) : 1) && (!it.size || nx < it.size)) fire();   /* (ah) 3 as before, up to 8 when extra connections are open */
+      while (pend.length < ((vTried && (info || vd)) ? 3 : 1) && (!it.size || nx < it.size)) fire();
       if (!pend.length) return;
       const c = await pend.shift(); if (!c || !c.byteLength) return;
       yield c; if (c.byteLength < size) return;
@@ -52515,7 +52465,7 @@ async function streamPlay(it, cb) {   /* resolves when the first frame is ready;
           for (;;) {
             const i = nx++; if (i >= nParts || my !== gen) return;
             const po = ts + i * PZ, pk = 'p' + po; let piece = ic.has(pk) ? ic.get(pk) : null;
-            if (!piece) { for await (const c of getNet(po, PZ)) { piece = c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength); break; } if (piece && piece.byteLength && (piece.byteLength === PZ || po + piece.byteLength >= it.size)) ic.put(pk, new Uint8Array(piece)); }
+            if (!piece) { { const c = await tgRead(it.msg.media, po, Math.min(PZ, it.size - po), it.size); piece = c.byteLength ? c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength) : null; } if (piece && piece.byteLength && (piece.byteLength === PZ || po + piece.byteLength >= it.size)) ic.put(pk, new Uint8Array(piece)); }
             if (!piece || (!piece.byteLength)) throw new Error('Could not read the video index (part ' + (i + 1) + ' of ' + nParts + ')');
             parts[i] = piece; nd++; lastMove = Date.now(); stage('Reading video index ' + Math.round(nd / nParts * 100) + '%');
           }
@@ -52671,7 +52621,13 @@ function upToggle() {
 }
 $('tgw-done').onclick = upToggle;
 /* ---------- (aa) SAVE FOR OFFLINE: the video is read from Telegram in 1 MB pieces (3 at a time), each piece is saved inside the app (localforage, keys tgoff_<channel>_<message>_<n> + meta tgoffm_...), nothing goes to the phone's gallery or files (so protected channels stay protected). A saved lecture plays from this copy (no index reading, no data use). Pieces already saved are kept, so a stopped download continues. Runs while the app is open (screen kept on); a native notification / true background download needs an app update. ---------- */
-const OFF = { runs: new Map() }, OFF_PAR = 4;   /* OFF_PAR = requests in flight for ONE download (was 2). More = faster, until Telegram slows you down (FLOOD). */
+/* (ah) GramJS iterDownload caps ONE request at 512 KB (MAX_CHUNK_SIZE), so a 1 MB read silently became two requests ONE AFTER THE OTHER. tgRead sends the 512 KB requests of a piece (up to 1 MB) AT THE SAME TIME and joins them. Never asks past the end of the file. */
+async function tgRead(media, o, z, size) {
+  const bi = T.lib.helpers.returnBigInt, h = 524288, n = Math.ceil(z / h), one = async k => { if (size && o + k * h >= size) return null; for await (const c of T.client.iterDownload({ file: media, offset: bi(o + k * h), requestSize: h })) return c; return null; };
+  const parts = (await Promise.all(Array.from({ length: n }, (_, k) => one(k)))).filter(x => x && x.byteLength), u = new Uint8Array(parts.reduce((a, x) => a + x.byteLength, 0)); let w = 0;
+  parts.forEach(x => { u.set(new Uint8Array(x.buffer, x.byteOffset, x.byteLength), w); w += x.byteLength; }); return u;
+}
+const OFF = { runs: new Map() }, OFF_PAR = 12, OFF_START = 6;   /* (ai) pieces in flight: start at OFF_START, +1 after every 6 good pieces up to OFF_PAR, half on any failure (Telegram answers too much parallelism with FLOOD_WAIT / silent slowing). One piece = 2 requests of 512 KB. */   /* OFF_PAR = requests in flight for ONE download (was 2). More = faster, until Telegram slows you down (FLOOD). */
 function offWait(st) {   /* a piece that fails while the phone is OFFLINE waits here (and does not use up its retries) until the network is back */
   return new Promise(res => {
     const ok = () => st.stop || navigator.onLine !== false;
@@ -52700,11 +52656,11 @@ async function offUi() {   /* button state for the lecture that is open */
 function offOv(k) {   /* while a download of the OPEN lecture runs, the player area shows a spinner + progress (no streaming) */
   const r = OFF.runs.get(k), c = $('tg-player-container'), up = T.up; if (!r || !r.ov || !c || !up || T.off || k !== up.chId + '_' + up.cur) return;
   let e = c.querySelector('.tg-dlp'); if (!e) { c.innerHTML = '<div class="tg-dl"><div class="tg-spin" role="status" aria-label="Downloading"></div><div class="tg-dlp"></div></div>'; e = c.querySelector('.tg-dlp'); }
-  e.textContent = 'Downloading ' + r.pct + '% \u00b7 ' + (r.done ? dlSz(Math.min(r.size, r.done * 1048576)) : '0 MB') + ' of ' + dlSz(r.size) + dlSpd(r);
+  e.textContent = 'Downloading ' + r.pct + '% \u00b7 ' + (r.done ? dlSz(Math.min(r.size, r.done * 1048576)) : '0 MB') + ' of ' + dlSz(r.size);
 }
 async function offStart(it, ch, ent) {
   const bi = T.lib.helpers && T.lib.helpers.returnBigInt; if (!bi || !T.client.iterDownload) return W.showToast('Not available', 'Saving is not available here.', 'info');
-  const k = ch.id + '_' + it.id, PZ = 1048576, n = Math.ceil(it.size / PZ), st = { k, pct: 0, stop: false, n, title: it.title, size: it.size, done: 0, got: 0, t0: Date.now() }; OFF.runs.set(k, st); offUi(); dlNotif(st);
+  const k = ch.id + '_' + it.id, PZ = 1048576, n = Math.ceil(it.size / PZ), st = { k, pct: 0, stop: false, n, title: it.title, size: it.size, done: 0, par: OFF_START, ok: 0 }; OFF.runs.set(k, st); offUi(); dlNotif(st);
   if (T.up && T.up.chId === ch.id && T.up.cur === it.id && T.play && !T.off && location.hash === '#tg-watch') {   /* the open lecture: stop streaming and give the whole connection to the download */
     try { const pl = T.play.pl, P = prog(), o = P[k] || {}; if (pl && pl.currentTime() > 5) { o.t = pl.currentTime(); P[k] = o; jset(key('prog'), P); } } catch (e) { }   /* keep the position */
     cleanupStream(); st.ov = 1; offOv(k);
@@ -52719,17 +52675,16 @@ async function offStart(it, ch, ent) {
     for (let t = 0; t < (document.visibilityState === 'hidden' ? 10 : 4); t++) {   /* more tries while the app is in the background */
       if (st.stop) return;
       try {
-        let c = null; for await (const x of tgRead(media, i * PZ, PZ)) { c = x; break; }   /* (ah) fast reader */
-        if (c && c.byteLength === want) { await LF().setItem(key, new Blob([new Uint8Array(c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength))])); st.got = (st.got || 0) + 1; return; }
-      } catch (e) { checkDead(e); try { const r = await T.client.getMessages(ent, { ids: [it.id] }); if (r && r[0] && r[0].media) media = r[0].media; } catch (e2) { } }
+        const c = await tgRead(media, i * PZ, want, it.size);
+        if (c && c.byteLength === want) { await LF().setItem(key, new Blob([new Uint8Array(c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength))])); if (++st.ok >= 6 && st.par < OFF_PAR) { st.par++; st.ok = 0; } return; }
+      } catch (e) { st.par = Math.max(3, Math.floor(st.par / 2)); st.ok = 0; checkDead(e); try { const r = await T.client.getMessages(ent, { ids: [it.id] }); if (r && r[0] && r[0].media) media = r[0].media; } catch (e2) { } }
       if (navigator.onLine === false) { await offWait(st); t--; continue; }   /* offline: wait for the network, then try the same piece again */
       await new Promise(r => setTimeout(r, 800 * (t + 1)));
     }
     throw new Error('Could not read part ' + (i + 1) + ' of ' + n);
   };
   try {
-    try { const d = media.document; if (d && d.dcId) frPool(d.dcId); } catch (e) { }   /* (ah) open the extra connections now; more workers join as each one is ready */
-    await Promise.all(Array.from({ length: 8 }, (_, j) => j).map(async j => { for (;;) { if (j >= frWorkers(OFF_PAR)) { if (next >= n || st.stop) return; await new Promise(r => setTimeout(r, 400)); continue; } const i = next++; if (i >= n || st.stop) return; await one(i); done++; st.done = done; W.__tgdTick && W.__tgdTick(); offOv(k); const p = Math.floor(done / n * 100); if (p !== st.pct) { st.pct = p; offUi(); dlNotif(st); } } }));
+    await Promise.all(Array.from({ length: OFF_PAR }, (_, j) => j).map(async j => { for (;;) { while (j >= st.par && next < n && !st.stop) await new Promise(r => setTimeout(r, 300)); const i = next++; if (i >= n || st.stop) return; await one(i); done++; st.done = done; W.__tgdTick && W.__tgdTick(); offOv(k); const p = Math.floor(done / n * 100); if (p !== st.pct) { st.pct = p; offUi(); dlNotif(st); } } }));
     if (st.stop) return;
     await LF().setItem('tgoffm_' + k, { ok: 1, n, size: it.size, mime: it.mime || 'video/mp4', title: it.title, t: Date.now(), chId: ch.id, chName: chLabel(ch), nf: !!ch.noforwards, dur: it.dur || 0, mid: it.id });
     W.showToast('Saved', '"' + String(it.title).slice(0, 40) + '" now plays from this phone.', 'info');
@@ -52753,8 +52708,7 @@ function dlNotif(st) {   /* tells the app to show / update a progress notificati
 const offHash = s => { let h = 5381; for (const c of String(s)) h = ((h << 5) + h + c.codePointAt(0)) | 0; return Math.abs(h) + 1; };   /* stable number id for a Feed (Drive) lecture, so it can use the Telegram player */
 const dlSz = b => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB';
 const DLS = { items: [], touch: false };
-const dlSpd = r => (r && r.got > 1 && r.t0) ? ' \u00b7 ' + (r.got / Math.max(1, (Date.now() - r.t0) / 1000)).toFixed(1) + ' MB/s' : '';   /* (ah) speed since the download started (1 piece = 1 MB), so the real speed can be read off the screen */
-const dlRunTxt = r => 'Saving ' + r.pct + '% \u00b7 ' + (r.done ? dlSz(Math.min(r.size, r.done * 1048576)) : '0 MB') + ' of ' + dlSz(r.size) + dlSpd(r);
+const dlRunTxt = r => 'Saving ' + r.pct + '% \u00b7 ' + (r.done ? dlSz(Math.min(r.size, r.done * 1048576)) : '0 MB') + ' of ' + dlSz(r.size);
 async function dlItems() {
   const out = []; let keys = []; try { keys = await LF().keys(); } catch (e) { }
   for (const k of keys) {
@@ -52831,7 +52785,8 @@ async function play(it) {
     try { const blob = it.getBlob ? await it.getBlob() : await offGet(ch.id + '_' + it.id); if (blob && !cb.isCanceled) { me.url = URL.createObjectURL(blob); if (W.__exLib) { try { await W.__exLib('videojs'); } catch (e) { } } if (cb.isCanceled) return; me.pl = makePlayer(it, me.url, it.mime || 'video/mp4', true); dropOverlay(); ok = true; } } catch (e) { ok = false; }   /* (aa) saved copy: plays at once from this phone */
     { const kk = ch.id + '_' + it.id, rr = OFF.runs.get(kk); if (!ok && rr && !it.getBlob) { rr.ov = 1; offOv(kk); return; } }   /* it is downloading right now: show the progress, do not stream it too */
     if (!ok && it.getBlob && !cb.isCanceled) throw new Error('This saved lecture cannot be opened. Delete it and save it again.');
-    if (!ok) try { await streamPlay(it, cb); ok = true; } catch (e) { cleanupStream(); why = friendly(e); }   /* streaming failed: use download-then-play */
+    if (!ok && !it.getBlob && T.client && navigator.onLine !== false) { try { const r = await withTimeout(T.client.getMessages(ch.ent, { ids: [it.id] }), 8000, 'TIMEOUT'); if (r && r[0] && r[0].media && r[0].media.document) { it.msg = r[0]; it.ft = Date.now(); } } catch (e) { } }   /* (ah) Telegram file links expire: take a fresh one before reading */
+    if (!ok) try { await streamPlay(it, cb); ok = true; } catch (e) { cleanupStream(); why = friendly(e); me.why = String((e && e.message) || e).slice(0, 240); }   /* streaming failed: use download-then-play */
     if (cb.isCanceled) return;
     if (!ok) {
       if (it.size > 500 * 1048576 && !(await W.showCustomConfirm('Large video', 'This video is ' + fmtSize(it.size) + '. It must download fully before it plays. Continue?', 'Continue', 'Cancel', 'warning'))) { W.tgCloseWatch(); return; }
@@ -52844,7 +52799,7 @@ async function play(it) {
       T.play.pl = makePlayer(it, T.play.url, it.mime || 'video/mp4', true); dropOverlay();
     }
     try { if (navigator.wakeLock && T.play) T.play.wl = await navigator.wakeLock.request('screen'); } catch (e) { }
-  } catch (e) { checkDead(e); if (!cb.isCanceled) $('tg-player-container').innerHTML = '<div class="tg-dl">Could not load this video.<br>' + esc(friendly(e)) + '</div>'; }
+  } catch (e) { checkDead(e); if (!cb.isCanceled) $('tg-player-container').innerHTML = '<div class="tg-dl">Could not load this video.<br>' + esc(friendly(e)) + (me.why ? '<br><small style="opacity:.7">Streaming: ' + esc(me.why) + '</small>' : '') + '</div>'; }
   finally { me.busy = false; }
 }
 function disposePlayer() {
