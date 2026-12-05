@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-05 (am): APP SAVING WORKAROUND (the 2nd connection check showed the same: read = unavailable, write = no answer, transaction OK). (1) saveBudgetTransaction now sends the transaction as a write-only transaction (single request, same ids as the fallback queued batch) and adds it to window.budgetsDB at once. (2) The coin check (evaluate) reads the wallet document with getDocSafe (falls back to a transaction read), because the normal read failed and kept evalOk false, so no coin was ever paid. (3) The connection check now also tries 4 connection modes on a spare Firestore (see __exNetTest tests 6-9). The check shows again once (key exama_nettest3_).
 Change 2026-12-05 (al): FIRESTORE IN THE APP: the connection check on the phone showed database read = ERROR unavailable, database write = no answer in 8 s, but the coin transaction OK and Google reachable. So the streaming connection (used by reads / writes / listeners) fails while single requests work. The app now also sets useFetchStreams:false next to experimentalForceLongPolling (the usual fix for Android WebView). The connection check shows again once after this change (key exama_nettest2_).
 Change 2026-12-05 (ak): (1) TELEGRAM DOWNLOADS, NOTIFICATION: deleting a lecture (running, saved, Delete all, Remove download in the player) now sends dl.notif state 'del' (function dlDel); the new app removes the progress / result notification at once, an old app treats 'del' like 'stop'. (2) TEMPORARY CONNECTION CHECK (window.__exNetTest, after window.__wltKick): once a day in the app, 45 s after login, a box shows database read / write / coin transaction, phone storage and Google reachability; remove it when the app saving problem (budget, coins) is solved.
 Change 2026-12-04 (aj): TELEGRAM DOWNLOADS: STOP / DELETE NOW. Deleting (dustbin) or stopping a running download closed its notification only after the last piece in flight finished (could be minutes on a slow link) and a piece could still be saved after the delete. New offCancel(): run marked gone, in-flight reads released at once (st.kill / st.stopP), notification state 'stop' sent immediately, saved pieces deleted at once (offDel now deletes 40 at a time and one failure no longer stops the rest), no piece is saved after stop. Downloads > Delete all now also cancels running downloads and removes leftover pieces of stopped / failed downloads (offOrphans), which no screen could delete before. Telegram script tg-lectures-js only.
@@ -22786,6 +22787,8 @@ const dk = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'
 const pk = k => { const a = k.split('-'); return new Date(+a[0], +a[1] - 1, +a[2]); };
 const stu = () => (window.studentsDB || []).find(s => String(s.mobile) === me()) || {};
 const wRef = () => doc(db, COL('wallets'), me());
+// 2026-12-05: a normal read uses the live connection, which fails in the app; if it fails or is slow, the same document is read with a single request (transaction read), so the coin check can start.
+const getDocSafe = async ref => { try { return await Promise.race([getDoc(ref), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 6000))]); } catch (e) { return await fsRunTransaction(db, async t => await t.get(ref)); } };
 const LSD = () => 'exama_walk_' + me();
 // list of coin entries already paid on this phone. FIX: it was read and parsed from localStorage on EVERY call (hundreds of times per check = lag). Now read once, kept in memory, saved shortly after a change.
 let _dn = null, _dnK = '', _dnT = 0, _runs = null, _runsAt = 0;
@@ -22901,7 +22904,7 @@ async function evaluate(soft) {
     if (window.rtdb && !window.__sessionsSynced) return;   // FIX: sessions are still syncing; judging now could wrongly charge "Absent" for a session
     busy = true; busyAt = Date.now(); _runs = null;
     try {
-        if (window.__immLoad) await window.__immLoad(); const now = new Date(), tk = dk(now), yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1), snap = await getDoc(wRef()); let w = snap.exists() ? snap.data() : {}; window.__wltBalance = w.balance || 0;
+        if (window.__immLoad) await window.__immLoad(); const now = new Date(), tk = dk(now), yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1), snap = await getDocSafe(wRef()); let w = snap.exists() ? snap.data() : {}; window.__wltBalance = w.balance || 0;
         if (!w.resetV) w = await freshStart(w, tk, yest);   // everyone starts again from 0 coins from today
         if (!w.backfilled) w = await backfill(w, tk, yest);   // first time: coins for all past data, then carry on from today
         if (!w.sunFix) await sundayFix();
@@ -23080,7 +23083,7 @@ window.__exNetTest = async function (force) {
     try {
         const app = /EXAMA_APP/i.test(navigator.userAgent || '');
         if ((!force && !app) || window.currentRole !== 'student' || !me() || !isFirebaseConfigured) return;
-        const dayKey = 'exama_nettest2_' + new Date().toISOString().slice(0, 10);
+        const dayKey = 'exama_nettest3_' + new Date().toISOString().slice(0, 10);
         if (!force) { try { if (localStorage.getItem(dayKey)) return; localStorage.setItem(dayKey, '1'); } catch (e) { } }
         const L = [], run = async (name, fn, ms) => {
             const t0 = Date.now(); let r;
@@ -23094,6 +23097,11 @@ window.__exNetTest = async function (force) {
         await run('2 Database write', () => setDoc(wRef(), { netTest: Date.now() }, { merge: true }), 8000);
         await run('3 Coin transaction', () => fsRunTransaction(db, async t => { await t.get(wRef()); }), 10000);
         await run('4 Phone storage write', () => new Promise((ok, no) => { const q = indexedDB.open('exama_nettest', 1); q.onupgradeneeded = () => q.result.createObjectStore('a'); q.onerror = () => no(q.error); q.onsuccess = () => { const tx = q.result.transaction('a', 'readwrite'); tx.objectStore('a').put('x'.repeat(1024), 'k'); tx.oncomplete = () => ok(); tx.onerror = () => no(tx.error); }; }), 5000);
+        for (const m of [['6 Mode default', {}], ['7 Mode auto-detect', { experimentalAutoDetectLongPolling: true }], ['8 Mode long poll', { experimentalForceLongPolling: true }], ['9 Mode long poll, no fetch', { experimentalForceLongPolling: true, useFetchStreams: false }]]) {
+            let F2 = null, d2 = null;
+            await run(m[0], async () => { const A2 = await import('https://www.gstatic.com/firebasejs/10.5.0/firebase-app.js'); F2 = await import('https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js'); const a2 = A2.initializeApp(firebaseConfig, 'nt' + Math.random().toString(36).slice(2)); d2 = F2.initializeFirestore(a2, Object.assign({}, m[1])); try { await F2.getDocsFromServer(F2.query(F2.collection(d2, COL('wallets')), F2.limit(1))); } catch (e) { if (e && e.code === 'permission-denied') return; throw e; } }, 9000);
+            try { if (F2 && d2) await F2.terminate(d2); } catch (e) { }
+        }
         await run('5 Google reachable', () => fetch('https://firestore.googleapis.com/', { mode: 'no-cors', cache: 'no-store' }), 6000);
         const txt = L.join('\n'); try { localStorage.setItem('exama_nettest_last', txt); } catch (e) { }
         const o = document.createElement('div'); o.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:20px';
@@ -32777,9 +32785,11 @@ YOUR DIRECTIVES:
                         if (window.ensureBudgetListener) window.ensureBudgetListener();   // the list must be live, or a saved transaction never shows up
                         const stuCol = window.getCollectionName("students"), now = Date.now();
                         const meObj = (window.studentsDB || []).find(s => s.mobile === window.loggedInMobile);
-                        // ONE atomic write: the transfer (my side + the other student's side) is saved together or not at all
-                        const batch = writeBatch(db);
-                        batch.set(doc(collection(db, stuCol, window.loggedInMobile, "budget")), {
+                        // 2026-12-05: in the app the live (streaming) connection to the database fails, but a single request works. So the save is sent as ONE
+                        // request (a write-only transaction: both sides of a transfer together or not at all) and is shown in the list at once.
+                        // If that request fails because the phone is offline, the old queued write is used. Both ways use the SAME document ids, so nothing is saved twice.
+                        const myRef = doc(collection(db, stuCol, window.loggedInMobile, "budget"));
+                        const myData = {
                             amount: Number(amount),
                             title: title.trim(),
                             type: type,
@@ -32787,28 +32797,42 @@ YOUR DIRECTIVES:
                             category: category,
                             transferTo: transferTo,
                             timestamp: now
-                        });
-                        if (type === 'transfer') {
-                            batch.set(doc(collection(db, stuCol, transferTo, "budget")), {
-                                amount: Number(amount),
-                                title: `Transfer from ${(meObj && meObj.name) || window.loggedInMobile}`,
-                                type: 'income',
-                                method: method,
-                                category: 'Transfer',
-                                transferFrom: window.loggedInMobile,
-                                timestamp: now
-                            });
+                        };
+                        const otherRef = type === 'transfer' ? doc(collection(db, stuCol, transferTo, "budget")) : null;
+                        const otherData = otherRef ? {
+                            amount: Number(amount),
+                            title: `Transfer from ${(meObj && meObj.name) || window.loggedInMobile}`,
+                            type: 'income',
+                            method: method,
+                            category: 'Transfer',
+                            transferFrom: window.loggedInMobile,
+                            timestamp: now
+                        } : null;
+                        const writeAll = w => { w.set(myRef, myData); if (otherRef) w.set(otherRef, otherData); };
+                        let sent = false;
+                        try {
+                            await Promise.race([fsRunTransaction(db, async t => { writeAll(t); }), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 15000))]);
+                            sent = true;
+                        } catch (err) {
+                            if (err && err.code === 'permission-denied') throw err;
                         }
-                        const commit = batch.commit();
-                        // Firestore only answers when the SERVER has the data. On a slow / offline phone that can take for ever, so after 5 s we
-                        // continue: the phone keeps the transaction and sends it by itself as soon as the network is back.
-                        const res = await Promise.race([commit.then(() => 'ok'), new Promise(r => setTimeout(() => r('slow'), 5000))]);
-                        if (res === 'slow') {
-                            queued = true;
-                            commit.catch(err => {
-                                console.error('Budget sync error:', err);
-                                if (window.showToast) window.showToast('Transaction could not be sent', (err && err.code === 'permission-denied') ? 'The database refused it (permission).' : 'Please add it again.', 'error');
-                            });
+                        if (sent) {
+                            // the live list may not hear about it (broken stream): show it now; when the live list works it replaces this array with the same data
+                            if (!window.budgetsDB) window.budgetsDB = [];
+                            if (!window.budgetsDB.some(x => x.id === myRef.id)) window.budgetsDB.push({ id: myRef.id, ...myData });
+                        } else {
+                            const batch = writeBatch(db); writeAll(batch);
+                            const commit = batch.commit();
+                            // Firestore only answers when the SERVER has the data. On a slow / offline phone that can take for ever, so after 5 s we
+                            // continue: the phone keeps the transaction and sends it by itself as soon as the network is back.
+                            const res = await Promise.race([commit.then(() => 'ok'), new Promise(r => setTimeout(() => r('slow'), 5000))]);
+                            if (res === 'slow') {
+                                queued = true;
+                                commit.catch(err => {
+                                    console.error('Budget sync error:', err);
+                                    if (window.showToast) window.showToast('Transaction could not be sent', (err && err.code === 'permission-denied') ? 'The database refused it (permission).' : 'Please add it again.', 'error');
+                                });
+                            }
                         }
                     } else {
                         // Mock localForage behavior for transfer
