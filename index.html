@@ -14,6 +14,8 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-05 (ak): (1) TELEGRAM DOWNLOADS, NOTIFICATION: deleting a lecture (running, saved, Delete all, Remove download in the player) now sends dl.notif state 'del' (function dlDel); the new app removes the progress / result notification at once, an old app treats 'del' like 'stop'. (2) TEMPORARY CONNECTION CHECK (window.__exNetTest, after window.__wltKick): once a day in the app, 45 s after login, a box shows database read / write / coin transaction, phone storage and Google reachability; remove it when the app saving problem (budget, coins) is solved.
+Change 2026-12-04 (aj): TELEGRAM DOWNLOADS: STOP / DELETE NOW. Deleting (dustbin) or stopping a running download closed its notification only after the last piece in flight finished (could be minutes on a slow link) and a piece could still be saved after the delete. New offCancel(): run marked gone, in-flight reads released at once (st.kill / st.stopP), notification state 'stop' sent immediately, saved pieces deleted at once (offDel now deletes 40 at a time and one failure no longer stops the rest), no piece is saved after stop. Downloads > Delete all now also cancels running downloads and removes leftover pieces of stopped / failed downloads (offOrphans), which no screen could delete before. Telegram script tg-lectures-js only.
 Change 2026-12-04 (ai): TELEGRAM DOWNLOAD SPEED: the number of pieces read at the same time is now adaptive (OFF_START 6 -> up to OFF_PAR 12 pieces, each piece = 2 requests of 512 KB, so up to 24 requests in flight); it grows by 1 after every 6 good pieces and is halved (minimum 3) after any failed try, so it backs off by itself if Telegram slows the account (FLOOD_WAIT). Before: fixed 4 pieces. To tune: OFF_START / OFF_PAR in script tg-lectures-js.
 Change 2026-12-04 (ah): TELEGRAM STREAM + DOWNLOAD HARDENING: (1) GramJS caps ONE upload.getFile request at 512 KB, so every 1 MB read (download pieces, end-of-file video index, index prefetch) was two requests one after the other; new function tgRead sends the 512 KB requests at the same time (about 2x faster saving and index reading); (2) a fresh file link (getMessages) is fetched before streaming starts, because Telegram file links expire (FILE_REFERENCE_EXPIRED) and a lecture opened from an old list failed; (3) if streaming AND the full-download fallback both fail, the screen now also shows the streaming reason; (4) extra fallbacks for the Telegram library (esm.sh ?standalone) and for mp4box (unpkg, cdnjs).
 Change 2026-12-03 (ag): TELEGRAM PLAYER, DOWNLOAD BUTTON = NO STREAMING: when Download is tapped on the lecture that is open, the stream is stopped (cleanupStream: no more play-while-downloading, no next-lecture index prefetch), the position is kept, the player area shows a spinner + "Downloading N% . X of Y MB" (function offOv, flag st.ov) and the WHOLE connection goes to the download. When it finishes the lecture plays from the saved copy; if the download is stopped or fails, streaming starts again. Opening a lecture that is downloading right now shows the same progress instead of streaming it. The download itself is still saved in 1 MB pieces (OFF_PAR at a time) so it can continue after a break and does not need the whole video in memory.
@@ -23071,6 +23073,34 @@ async function liveTick() {
 setInterval(liveTick, 5000);
 let kickT = 0, kickN = 0; const kick = () => { clearTimeout(kickT); kickT = setTimeout(() => { if ((liveBusy || busy) && ++kickN < 20) return kick(); kickN = 0; liveTick(); }, 600); };   // if a check is running, try again shortly instead of dropping the request
 window.__wltKick = kick;   // called whenever runs / sessions / results change, so a finished goal pays within a second   // focus + visible + resume + online often fire together: ONE check, not four
+
+/* (2026-12-05) CONNECTION CHECK, TEMPORARY. Once a day, in the app only, 45 s after login, a small box shows if the app can really reach the database (read, write, coin transaction), how full the phone storage is, and if Google can be reached. Send a screenshot of the box to Claude. Remove this block when the app saving problem is solved. */
+window.__exNetTest = async function (force) {
+    try {
+        const app = /EXAMA_APP/i.test(navigator.userAgent || '');
+        if ((!force && !app) || window.currentRole !== 'student' || !me() || !isFirebaseConfigured) return;
+        const dayKey = 'exama_nettest_' + new Date().toISOString().slice(0, 10);
+        if (!force) { try { if (localStorage.getItem(dayKey)) return; localStorage.setItem(dayKey, '1'); } catch (e) { } }
+        const L = [], run = async (name, fn, ms) => {
+            const t0 = Date.now(); let r;
+            try { r = await Promise.race([Promise.resolve().then(fn).then(() => ({ ok: 1 }), e => ({ err: e })), new Promise(x => setTimeout(() => x({ slow: 1 }), ms))]); } catch (e) { r = { err: e }; }
+            const s = ((Date.now() - t0) / 1000).toFixed(1);
+            L.push(name + ': ' + (r.ok ? 'OK (' + s + ' s)' : r.err ? 'ERROR ' + String((r.err && (r.err.code || r.err.message)) || r.err).slice(0, 70) + ' (' + s + ' s)' : 'NO ANSWER after ' + (ms / 1000) + ' s'));
+        };
+        L.push('In app: ' + app + ' | online: ' + navigator.onLine);
+        try { const e = await navigator.storage.estimate(); L.push('Storage used: ' + Math.round(e.usage / 1048576) + ' MB of ' + Math.round(e.quota / 1048576) + ' MB'); } catch (e) { L.push('Storage: unknown'); }
+        await run('1 Database read', () => getDocsFromServer(query(collection(db, COL('wallets'), me(), 'tx'), limit(1))), 8000);
+        await run('2 Database write', () => setDoc(wRef(), { netTest: Date.now() }, { merge: true }), 8000);
+        await run('3 Coin transaction', () => fsRunTransaction(db, async t => { await t.get(wRef()); }), 10000);
+        await run('4 Phone storage write', () => new Promise((ok, no) => { const q = indexedDB.open('exama_nettest', 1); q.onupgradeneeded = () => q.result.createObjectStore('a'); q.onerror = () => no(q.error); q.onsuccess = () => { const tx = q.result.transaction('a', 'readwrite'); tx.objectStore('a').put('x'.repeat(1024), 'k'); tx.oncomplete = () => ok(); tx.onerror = () => no(tx.error); }; }), 5000);
+        await run('5 Google reachable', () => fetch('https://firestore.googleapis.com/', { mode: 'no-cors', cache: 'no-store' }), 6000);
+        const txt = L.join('\n'); try { localStorage.setItem('exama_nettest_last', txt); } catch (e) { }
+        const o = document.createElement('div'); o.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:20px';
+        o.innerHTML = '<div style="background:#fff;border-radius:18px;padding:18px;max-width:420px;width:100%;font-family:system-ui,sans-serif"><b style="font-size:15px;color:#0f172a">Connection check</b><pre style="white-space:pre-wrap;font-size:12px;color:#334155;margin:10px 0 14px;font-family:inherit"></pre><button type="button" style="width:100%;border:0;border-radius:12px;padding:12px;background:#4f46e5;color:#fff;font-weight:800">OK</button></div>';
+        o.querySelector('pre').textContent = txt; o.querySelector('button').onclick = () => o.remove(); document.body.appendChild(o);
+    } catch (e) { console.warn('net check', e); }
+};
+{ let nt = 0; setTimeout(function w() { if (window.currentRole === 'student' && me()) window.__exNetTest(); else if (++nt < 20) setTimeout(w, 15000); }, 45000); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
 ['focus', 'resume', 'exama-resume', 'online'].forEach(ev => window.addEventListener(ev, kick));
 
@@ -52635,7 +52665,22 @@ async function offGet(k) {
   for (let i = 0; i < m.n; i++) { const b = await LF().getItem('tgoff_' + k + '_' + i); if (!b) return null; parts.push(b); }
   return new Blob(parts, { type: m.mime || 'video/mp4' });
 }
-async function offDel(k, n) { try { await LF().removeItem('tgoffm_' + k); for (let i = 0; i < n; i++) await LF().removeItem('tgoff_' + k + '_' + i); } catch (e) { } }
+async function offDel(k, n) { try { await LF().removeItem('tgoffm_' + k); for (let i = 0; i < n; i += 40) await Promise.all(Array.from({ length: Math.min(40, n - i) }, (_, j) => LF().removeItem('tgoff_' + k + '_' + (i + j)).catch(() => { }))); } catch (e) { } }
+/* (aj) STOP / DELETE A RUNNING DOWNLOAD AT ONCE. Before, the progress notification was only closed after the last piece being read finished (it can hang for minutes on a slow Telegram link) and a piece could still be saved after the delete. Now: the run is marked gone, in-flight reads are released (st.kill), the notification gets state 'stop' immediately, and with wipe the saved pieces are deleted straight away (and once more when the run ends). */
+async function offCancel(st, wipe) {
+  if (!st || st.gone) return; st.gone = true; st.stop = true; if (wipe) st.del = true; try { if (st.kill) st.kill(); } catch (e) { }
+  if (OFF.runs.get(st.k) === st) OFF.runs.delete(st.k);
+  st.state = wipe ? 'del' : 'stop'; dlNotif(st);
+  if (wipe) await offDel(st.k, st.n);
+  offUi(); W.__tgdPaint && W.__tgdPaint();
+}
+/* (aj) pieces of a stopped / failed download that has no saved-lecture record: kept only so Download can continue, but no list showed them, so they could never be deleted. Returns Map(lectureKey -> [storage keys]). */
+async function offOrphans() {
+  const out = new Map(); let keys = []; try { keys = await LF().keys(); } catch (e) { return out; }
+  const have = new Set(keys.filter(x => x.indexOf('tgoffm_') === 0).map(x => x.slice(7)));
+  for (const x of keys) { if (x.indexOf('tgoff_') !== 0) continue; const ix = x.lastIndexOf('_'), kk = x.slice(6, ix); if (ix <= 6 || have.has(kk) || OFF.runs.has(kk)) continue; if (!out.has(kk)) out.set(kk, []); out.get(kk).push(x); }
+  return out;
+}
 async function offUi() {   /* button state for the lecture that is open */
   const b = $('tgw-dlbtn'), up = T.up; if (!b || !up || up.cur == null) return; b.style.display = up.off ? 'none' : ''; if (up.off) return;   /* no Download button for a lecture that is already saved */
   const it = up.map.get(up.cur), k = up.chId + '_' + up.cur, r = OFF.runs.get(k);
@@ -52652,7 +52697,7 @@ function offOv(k) {   /* while a download of the OPEN lecture runs, the player a
 }
 async function offStart(it, ch, ent) {
   const bi = T.lib.helpers && T.lib.helpers.returnBigInt; if (!bi || !T.client.iterDownload) return W.showToast('Not available', 'Saving is not available here.', 'info');
-  const k = ch.id + '_' + it.id, PZ = 1048576, n = Math.ceil(it.size / PZ), st = { k, pct: 0, stop: false, n, title: it.title, size: it.size, done: 0, par: OFF_START, ok: 0 }; OFF.runs.set(k, st); offUi(); dlNotif(st);
+  const k = ch.id + '_' + it.id, PZ = 1048576, n = Math.ceil(it.size / PZ), st = { k, pct: 0, stop: false, n, title: it.title, size: it.size, done: 0, par: OFF_START, ok: 0 }; st.stopP = new Promise(r => { st.kill = r; }); OFF.runs.set(k, st); offUi(); dlNotif(st);
   if (T.up && T.up.chId === ch.id && T.up.cur === it.id && T.play && !T.off && location.hash === '#tg-watch') {   /* the open lecture: stop streaming and give the whole connection to the download */
     try { const pl = T.play.pl, P = prog(), o = P[k] || {}; if (pl && pl.currentTime() > 5) { o.t = pl.currentTime(); P[k] = o; jset(key('prog'), P); } } catch (e) { }   /* keep the position */
     cleanupStream(); st.ov = 1; offOv(k);
@@ -52668,6 +52713,7 @@ async function offStart(it, ch, ent) {
       if (st.stop) return;
       try {
         const c = await tgRead(media, i * PZ, want, it.size);
+        if (st.stop) return;
         if (c && c.byteLength === want) { await LF().setItem(key, new Blob([new Uint8Array(c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength))])); if (++st.ok >= 6 && st.par < OFF_PAR) { st.par++; st.ok = 0; } return; }
       } catch (e) { st.par = Math.max(3, Math.floor(st.par / 2)); st.ok = 0; checkDead(e); try { const r = await T.client.getMessages(ent, { ids: [it.id] }); if (r && r[0] && r[0].media) media = r[0].media; } catch (e2) { } }
       if (navigator.onLine === false) { await offWait(st); t--; continue; }   /* offline: wait for the network, then try the same piece again */
@@ -52676,20 +52722,20 @@ async function offStart(it, ch, ent) {
     throw new Error('Could not read part ' + (i + 1) + ' of ' + n);
   };
   try {
-    await Promise.all(Array.from({ length: OFF_PAR }, (_, j) => j).map(async j => { for (;;) { while (j >= st.par && next < n && !st.stop) await new Promise(r => setTimeout(r, 300)); const i = next++; if (i >= n || st.stop) return; await one(i); done++; st.done = done; W.__tgdTick && W.__tgdTick(); offOv(k); const p = Math.floor(done / n * 100); if (p !== st.pct) { st.pct = p; offUi(); dlNotif(st); } } }));
+    await Promise.all(Array.from({ length: OFF_PAR }, (_, j) => j).map(async j => { for (;;) { while (j >= st.par && next < n && !st.stop) await new Promise(r => setTimeout(r, 300)); const i = next++; if (i >= n || st.stop) return; await Promise.race([one(i), st.stopP]); if (st.stop) return; done++; st.done = done; W.__tgdTick && W.__tgdTick(); offOv(k); const p = Math.floor(done / n * 100); if (p !== st.pct) { st.pct = p; offUi(); dlNotif(st); } } }));
     if (st.stop) return;
     await LF().setItem('tgoffm_' + k, { ok: 1, n, size: it.size, mime: it.mime || 'video/mp4', title: it.title, t: Date.now(), chId: ch.id, chName: chLabel(ch), nf: !!ch.noforwards, dur: it.dur || 0, mid: it.id });
     W.showToast('Saved', '"' + String(it.title).slice(0, 40) + '" now plays from this phone.', 'info');
   } catch (e) { st.err = 1; if (!st.stop) W.showCustomAlert('Download stopped', friendly(e) + ' Tap Download again to continue where it stopped.', 'info'); }
-  finally { document.removeEventListener('visibilitychange', wlBack); try { if (wl) wl.release(); } catch (e) { } if (st.del) { try { await offDel(k, n); } catch (e) { } } if (OFF.runs.get(k) === st) OFF.runs.delete(k); st.state = st.stop ? 'stop' : st.err ? 'err' : 'done'; dlNotif(st); offUi(); W.__tgdPaint && W.__tgdPaint();
+  finally { document.removeEventListener('visibilitychange', wlBack); try { if (wl) wl.release(); } catch (e) { } if (st.del && !OFF.runs.has(k)) { try { await offDel(k, n); } catch (e) { } } if (OFF.runs.get(k) === st) OFF.runs.delete(k); st.state = st.del ? 'del' : st.stop ? 'stop' : st.err ? 'err' : 'done'; if (!(st.gone && OFF.runs.has(k))) dlNotif(st); offUi(); W.__tgdPaint && W.__tgdPaint();
     if (st.ov && !st.del && T.play && !T.off && location.hash === '#tg-watch' && T.up && T.up.chId === ch.id && T.up.cur === it.id) play(it);   /* saved: plays from the phone; stopped / failed: streams again */
   }
 }
 $('tgw-dlbtn').onclick = async () => {
   const up = T.up, ch = T.ch; if (!up || up.cur == null || !ch) return; const it = up.map.get(up.cur); if (!it) return; const k = up.chId + '_' + it.id, r = OFF.runs.get(k);
-  if (r) { if (await W.showCustomConfirm('Stop saving', 'Stop saving this lecture? What is saved so far is kept.', 'Stop', 'Keep going', 'warning')) { r.stop = true; OFF.runs.delete(k); offUi(); } return; }
+  if (r) { if (await W.showCustomConfirm('Stop saving', 'Stop saving this lecture? What is saved so far is kept.', 'Stop', 'Keep going', 'warning')) { await offCancel(r, false); } return; }
   const m = await offMeta(k);
-  if (m) { if (await W.showCustomConfirm('Remove download', 'Remove this saved lecture from the phone?', 'Remove', 'Cancel', 'warning')) { await offDel(k, m.n); offUi(); } return; }
+  if (m) { if (await W.showCustomConfirm('Remove download', 'Remove this saved lecture from the phone?', 'Remove', 'Cancel', 'warning')) { await offDel(k, m.n); dlDel(k); offUi(); } return; }
   if (!it.size) return W.showToast('Not available', 'This video cannot be saved.', 'info');
   offStart(it, ch, up.ent);
 };
@@ -52697,6 +52743,7 @@ $('tgw-dlbtn').onclick = async () => {
 function dlNotif(st) {   /* tells the app to show / update a progress notification (app call dl.notif, needs the app update; an old app ignores it) */
   try { const h = W.flutter_inappwebview; if (!h || !h.callHandler) return; const n = Date.now(); if (!st.state && n - (st.nt || 0) < 1500) return; st.nt = n; Promise.resolve(h.callHandler('median', 'dl.notif', { id: 'tg_' + st.k, title: st.title || 'Lecture', pct: st.pct, state: st.state || 'run' })).catch(() => { }); } catch (e) { }
 }
+function dlDel(k) { dlNotif({ k: k, title: '', pct: 0, state: 'del' }); }   /* (ak) a lecture was deleted: the app removes its notification (an old app treats 'del' like 'stop') */
 const offHash = s => { let h = 5381; for (const c of String(s)) h = ((h << 5) + h + c.codePointAt(0)) | 0; return Math.abs(h) + 1; };   /* stable number id for a Feed (Drive) lecture, so it can use the Telegram player */
 const dlSz = b => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB';
 const DLS = { items: [], touch: false };
@@ -52705,17 +52752,17 @@ async function dlItems() {
   const out = []; let keys = []; try { keys = await LF().keys(); } catch (e) { }
   for (const k of keys) {
     try {
-      if (k.indexOf('tgoffm_') === 0) { const m = await LF().getItem(k); if (m && m.ok) { const kk = k.slice(7), ix = kk.lastIndexOf('_'); out.push({ src: 'Batch', id: kk, chId: m.chId || (ix > 0 ? kk.slice(0, ix) : kk), chName: m.chName || '', nf: m.nf !== false, dur: m.dur || 0, mid: m.mid != null ? m.mid : (Number(kk.slice(ix + 1)) || 0), mime: m.mime, title: m.title || 'Lecture', size: m.size, get: () => offGet(kk), del: () => offDel(kk, m.n) }); } }
+      if (k.indexOf('tgoffm_') === 0) { const m = await LF().getItem(k); if (m && m.ok) { const kk = k.slice(7), ix = kk.lastIndexOf('_'); out.push({ src: 'Batch', id: kk, chId: m.chId || (ix > 0 ? kk.slice(0, ix) : kk), chName: m.chName || '', nf: m.nf !== false, dur: m.dur || 0, mid: m.mid != null ? m.mid : (Number(kk.slice(ix + 1)) || 0), mime: m.mime, title: m.title || 'Lecture', size: m.size, get: () => offGet(kk), del: async () => { await offDel(kk, m.n); dlDel(kk); } }); } }
       else if (k.indexOf('exama_video_') === 0) { const b = await LF().getItem(k); if (b instanceof Blob) { const id = k.slice(12), v = (W.videosDB || []).find(x => String(x.id) === id); out.push({ src: 'Feed', id: 'v' + id, chId: '__feed', chName: 'Saved lectures', nf: true, dur: 0, mid: offHash(id), mime: b.type || 'video/mp4', title: (v && v.title) || 'Lecture', size: b.size, get: () => LF().getItem(k), del: () => LF().removeItem(k) }); } }
     } catch (e) { }
   }
   return out;
 }
 async function dlPaint() {
-  const body = $('tgd-body'); if (!body || DLS.touch) return; const items = await dlItems(); if (DLS.touch) return; DLS.items = items;
+  const body = $('tgd-body'); if (!body || DLS.touch) return; const items = await dlItems(); if (DLS.touch) return; DLS.items = items; DLS.orph = (await offOrphans()).size;
   let h = ''; OFF.runs.forEach(r => { h += `<div class="tgd-w" data-r="${esc(r.k)}"><div class="tgd-r"><i class="fa-solid fa-circle-notch fa-spin tgd-i"></i><div class="tgd-t"><b>${esc(r.title || 'Lecture')}</b><small class="tgd-s">${dlRunTxt(r)}</small><div class="tgd-bar"><i style="width:${r.pct}%"></i></div></div><button class="tgd-x" data-stop="${esc(r.k)}" aria-label="Delete"><i class="fa-solid fa-trash"></i></button></div></div>`; });
   items.forEach((x, i) => { h += `<div class="tgd-w" data-i="${i}"><div class="tgd-del"><i class="fa-solid fa-trash"></i></div><div class="tgd-r"><i class="fa-solid fa-circle-play tgd-i"></i><div class="tgd-t"><b>${esc(x.title)}</b><small>${x.src} · ${dlSz(x.size || 0)}</small></div></div></div>`; });
-  $('tgd-all').style.display = items.length ? '' : 'none';
+  $('tgd-all').style.display = (items.length || OFF.runs.size || DLS.orph) ? '' : 'none';
   body.innerHTML = h || '<div class="tgd-e"><i class="fa-solid fa-download"></i><b>No downloads yet</b><span>Saved lectures show here. Swipe left to delete.</span></div>';
 }
 async function dlPlay(x) {   /* a saved lecture opens in the SAME player as the Telegram lectures (video.js, gestures, full screen, Up next, Mark Completed, resume). Works without Telegram login or internet. */
@@ -52747,14 +52794,14 @@ W.tgDownloads = function () {
     document.head.insertAdjacentHTML('beforeend', '<style>#tg-dls{position:fixed;inset:0;z-index:99990;background:#f8fafc;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px)}#tg-dls .tgd-h{display:flex;align-items:center;gap:10px;padding:12px 14px;background:#fff;border-bottom:1px solid #e2e8f0}#tg-dls .tgd-h h3{flex:1;font-weight:800;font-size:1rem;color:#0f172a}#tg-dls .tgd-h button{border:0;background:#eef2ff;color:#4338ca;border-radius:10px;padding:8px 12px;font-weight:700;font-size:.78rem}#tg-dls .tgd-h button.red{background:#fef2f2;color:#dc2626}#tgd-body{flex:1;overflow:auto;padding:10px 12px}.tgd-w{position:relative;margin-bottom:8px;border-radius:14px;overflow:hidden;background:#ef4444}.tgd-del{position:absolute;right:0;top:0;bottom:0;width:90px;display:grid;place-items:center;color:#fff}.tgd-r{position:relative;background:#fff;display:flex;align-items:center;gap:12px;padding:12px;transition:transform .2s;touch-action:pan-y}.tgd-i{font-size:1.4rem;color:#4f46e5;width:28px;text-align:center}.tgd-t{min-width:0;flex:1}.tgd-t b{display:block;font-size:.82rem;color:#0f172a;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.tgd-t small{color:#64748b;font-size:.7rem}.tgd-bar{height:4px;border-radius:4px;background:#e2e8f0;margin-top:5px}.tgd-bar i{display:block;height:100%;border-radius:4px;background:#4f46e5}.tgd-x{border:0;background:#fef2f2;color:#dc2626;border-radius:10px;width:38px;height:38px;flex:none;display:grid;place-items:center;font-size:.9rem}.tgd-e{text-align:center;color:#64748b;padding:60px 20px;display:flex;flex-direction:column;gap:6px;align-items:center}.tgd-e i{font-size:2rem;color:#a5b4fc}</style>');
     document.body.insertAdjacentHTML('beforeend', '<div id="tg-dls"><div class="tgd-h"><button id="tgd-back" aria-label="Back"><i class="fa-solid fa-arrow-left"></i></button><h3>Downloads</h3><button id="tgd-all" class="red" aria-label="Delete all" title="Delete all"><i class="fa-solid fa-trash"></i></button></div><div id="tgd-body"></div></div>');
     v = $('tg-dls'); $('tgd-back').onclick = () => { v.style.display = 'none'; };
-    $('tgd-all').onclick = async () => { if (!DLS.items.length) return; if (!(await W.showCustomConfirm('Delete all', 'Delete all ' + DLS.items.length + ' saved lectures from this phone?', 'Delete all', 'Cancel', 'warning'))) return; for (const x of DLS.items) { try { await x.del(); } catch (e) { } } dlPaint(); offUi(); };
+    $('tgd-all').onclick = async () => { const orph = await offOrphans(); if (!DLS.items.length && !OFF.runs.size && !orph.size) return; if (!(await W.showCustomConfirm('Delete all', 'Delete every saved, running and unfinished lecture download from this phone?', 'Delete all', 'Cancel', 'warning'))) return; for (const r of Array.from(OFF.runs.values())) { try { await offCancel(r, true); } catch (e) { } } for (const x of DLS.items) { try { await x.del(); } catch (e) { } } for (const arr of (await offOrphans()).values()) { for (const x of arr) { try { await LF().removeItem(x); } catch (e) { } } } dlPaint(); offUi(); };
     const body = $('tgd-body'); let sx = 0, sy = 0, row = null, dx = 0, lock = '';
     body.addEventListener('touchstart', e => { row = e.target.closest('.tgd-w[data-i] .tgd-r'); if (!row) return; sx = e.touches[0].clientX; sy = e.touches[0].clientY; dx = 0; lock = ''; DLS.touch = true; row.style.transition = 'none'; }, { passive: true });
     body.addEventListener('touchmove', e => { if (!row) return; const x = e.touches[0].clientX - sx, y = e.touches[0].clientY - sy; if (!lock) { if (Math.abs(x) > 8 || Math.abs(y) > 8) lock = Math.abs(x) > Math.abs(y) ? 'x' : 'y'; } if (lock !== 'x') return; dx = Math.min(0, Math.max(-140, x)); row.style.transform = 'translateX(' + dx + 'px)'; }, { passive: true });
     body.addEventListener('touchend', async () => { if (!row) return; const r = row, w = r.parentNode; row = null; r.style.transition = ''; if (dx < -90) { r.style.transform = 'translateX(-110%)'; const x = DLS.items[Number(w.dataset.i)]; setTimeout(async () => { try { if (x) await x.del(); } catch (e) { } DLS.touch = false; dlPaint(); offUi(); }, 180); } else { r.style.transform = ''; DLS.touch = false; } });
     body.addEventListener('click', async e => {   /* tap = play, swipe left = delete; a running download has a dustbin button */
       const st = e.target.closest('[data-stop]');
-      if (st) { const r = OFF.runs.get(st.dataset.stop); if (!r) return; if (!(await W.showCustomConfirm('Delete download', 'Stop this download and delete what was saved so far?', 'Delete', 'Cancel', 'warning'))) return; r.stop = true; r.del = true; OFF.runs.delete(r.k); offUi(); dlPaint(); return; }
+      if (st) { const r = OFF.runs.get(st.dataset.stop); if (!r) return; if (!(await W.showCustomConfirm('Delete download', 'Stop this download and delete what was saved so far?', 'Delete', 'Cancel', 'warning'))) return; await offCancel(r, true); dlPaint(); return; }
       const w = e.target.closest('.tgd-w[data-i]'); if (!w || dx < -8) return; const x = DLS.items[Number(w.dataset.i)]; if (!x) return;
       dlPlay(x);   /* plays from the saved copy in the Telegram player, no Telegram login or internet needed */
     });
