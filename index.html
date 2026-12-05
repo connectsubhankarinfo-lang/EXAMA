@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-05 (al): FIRESTORE IN THE APP: the connection check on the phone showed database read = ERROR unavailable, database write = no answer in 8 s, but the coin transaction OK and Google reachable. So the streaming connection (used by reads / writes / listeners) fails while single requests work. The app now also sets useFetchStreams:false next to experimentalForceLongPolling (the usual fix for Android WebView). The connection check shows again once after this change (key exama_nettest2_).
 Change 2026-12-05 (ak): (1) TELEGRAM DOWNLOADS, NOTIFICATION: deleting a lecture (running, saved, Delete all, Remove download in the player) now sends dl.notif state 'del' (function dlDel); the new app removes the progress / result notification at once, an old app treats 'del' like 'stop'. (2) TEMPORARY CONNECTION CHECK (window.__exNetTest, after window.__wltKick): once a day in the app, 45 s after login, a box shows database read / write / coin transaction, phone storage and Google reachability; remove it when the app saving problem (budget, coins) is solved.
 Change 2026-12-04 (aj): TELEGRAM DOWNLOADS: STOP / DELETE NOW. Deleting (dustbin) or stopping a running download closed its notification only after the last piece in flight finished (could be minutes on a slow link) and a piece could still be saved after the delete. New offCancel(): run marked gone, in-flight reads released at once (st.kill / st.stopP), notification state 'stop' sent immediately, saved pieces deleted at once (offDel now deletes 40 at a time and one failure no longer stops the rest), no piece is saved after stop. Downloads > Delete all now also cancels running downloads and removes leftover pieces of stopped / failed downloads (offOrphans), which no screen could delete before. Telegram script tg-lectures-js only.
 Change 2026-12-04 (ai): TELEGRAM DOWNLOAD SPEED: the number of pieces read at the same time is now adaptive (OFF_START 6 -> up to OFF_PAR 12 pieces, each piece = 2 requests of 512 KB, so up to 24 requests in flight); it grows by 1 after every 6 good pieces and is halved (minimum 3) after any failed try, so it backs off by itself if Telegram slows the account (FLOOD_WAIT). Before: fixed 4 pieces. To tune: OFF_START / OFF_PAR in script tg-lectures-js.
@@ -11294,7 +11295,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
                 // FIX: writes could stay on the phone when the default connection is blocked.
                 // FIX (2026-12-01): inside the Flutter app the WebView streaming connection was slow to confirm (budget "saved on phone", wallet coins late). The app now uses long polling from the first request; the browser keeps auto-detect (it already works there).
                 const __exApp = /EXAMA_APP/i.test(navigator.userAgent || '');
-                try { db = initializeFirestore(app, __exApp ? { experimentalForceLongPolling: true } : { experimentalAutoDetectLongPolling: true }); } catch (e) { db = getFirestore(app); }
+                try { db = initializeFirestore(app, __exApp ? { experimentalForceLongPolling: true, useFetchStreams: false } : { experimentalAutoDetectLongPolling: true }); } catch (e) { db = getFirestore(app); }
                 auth = getAuth(app);
                 window.rtdb = getDatabase(app);
 
@@ -23079,7 +23080,7 @@ window.__exNetTest = async function (force) {
     try {
         const app = /EXAMA_APP/i.test(navigator.userAgent || '');
         if ((!force && !app) || window.currentRole !== 'student' || !me() || !isFirebaseConfigured) return;
-        const dayKey = 'exama_nettest_' + new Date().toISOString().slice(0, 10);
+        const dayKey = 'exama_nettest2_' + new Date().toISOString().slice(0, 10);
         if (!force) { try { if (localStorage.getItem(dayKey)) return; localStorage.setItem(dayKey, '1'); } catch (e) { } }
         const L = [], run = async (name, fn, ms) => {
             const t0 = Date.now(); let r;
