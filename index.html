@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-05 (an): NO DP AFTER LOGIN in the app = the live students list never arrived (streaming connection fails in the app). (1) useFetchStreams:false from (al) is removed again (it gave no gain and may have made the live connection worse). (2) window.__stuRest: if the live students list has not arrived after 7 s, the list is read with plain REST requests (same login token) and refreshed every 60 s until the live list works (flags: window.__stuGot, window.__stuRestUsed). (3) __loadMyProfile reads the own profile with a single-request transaction first. The connection check shows again once (key exama_nettest4_).
 Change 2026-12-05 (am): APP SAVING WORKAROUND (the 2nd connection check showed the same: read = unavailable, write = no answer, transaction OK). (1) saveBudgetTransaction now sends the transaction as a write-only transaction (single request, same ids as the fallback queued batch) and adds it to window.budgetsDB at once. (2) The coin check (evaluate) reads the wallet document with getDocSafe (falls back to a transaction read), because the normal read failed and kept evalOk false, so no coin was ever paid. (3) The connection check now also tries 4 connection modes on a spare Firestore (see __exNetTest tests 6-9). The check shows again once (key exama_nettest3_).
 Change 2026-12-05 (al): FIRESTORE IN THE APP: the connection check on the phone showed database read = ERROR unavailable, database write = no answer in 8 s, but the coin transaction OK and Google reachable. So the streaming connection (used by reads / writes / listeners) fails while single requests work. The app now also sets useFetchStreams:false next to experimentalForceLongPolling (the usual fix for Android WebView). The connection check shows again once after this change (key exama_nettest2_).
 Change 2026-12-05 (ak): (1) TELEGRAM DOWNLOADS, NOTIFICATION: deleting a lecture (running, saved, Delete all, Remove download in the player) now sends dl.notif state 'del' (function dlDel); the new app removes the progress / result notification at once, an old app treats 'del' like 'stop'. (2) TEMPORARY CONNECTION CHECK (window.__exNetTest, after window.__wltKick): once a day in the app, 45 s after login, a box shows database read / write / coin transaction, phone storage and Google reachability; remove it when the app saving problem (budget, coins) is solved.
@@ -11296,7 +11297,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
                 // FIX: writes could stay on the phone when the default connection is blocked.
                 // FIX (2026-12-01): inside the Flutter app the WebView streaming connection was slow to confirm (budget "saved on phone", wallet coins late). The app now uses long polling from the first request; the browser keeps auto-detect (it already works there).
                 const __exApp = /EXAMA_APP/i.test(navigator.userAgent || '');
-                try { db = initializeFirestore(app, __exApp ? { experimentalForceLongPolling: true, useFetchStreams: false } : { experimentalAutoDetectLongPolling: true }); } catch (e) { db = getFirestore(app); }
+                try { db = initializeFirestore(app, __exApp ? { experimentalForceLongPolling: true } : { experimentalAutoDetectLongPolling: true }); } catch (e) { db = getFirestore(app); }
                 auth = getAuth(app);
                 window.rtdb = getDatabase(app);
 
@@ -19586,7 +19587,7 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     window.__stuTries = 0;
                     window.__attachStudents = function () {
                     onSnapshot(collection(db, window.getCollectionName("students")), (snapshot) => {
-                        window.__stuTries = 0; window.__stuNeedsReattach = false;
+                        window.__stuTries = 0; window.__stuNeedsReattach = false; window.__stuGot = true;
                         try { window.__arMark && window.__arMark('students'); } catch (e) { }
                         window.studentsDB = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
                         // remember the logged-in student's name so the next start can say "Welcome Back, <name>"
@@ -19607,6 +19608,27 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     });
                     };
                     window.__attachStudents();
+                    // 2026-12-05: in the app the live (streaming) connection often fails, so the students list (names + DP) never arrived and no DP showed.
+                    // If the live list has not arrived after 7 s, the same list is read with plain requests (REST, same login, same rules) and refreshed every 60 s until the live list works.
+                    window.__stuRest = async function () {
+                        try {
+                            if (window.__stuGot || !auth || !auth.currentUser || !isFirebaseConfigured) return;
+                            const tok = await auth.currentUser.getIdToken();
+                            const pid = (db.app && db.app.options && db.app.options.projectId) || firebaseConfig.projectId, colName = window.getCollectionName('students');
+                            const dec = v => { if (!v) return null; if ('stringValue' in v) return v.stringValue; if ('integerValue' in v) return Number(v.integerValue); if ('doubleValue' in v) return v.doubleValue; if ('booleanValue' in v) return v.booleanValue; if ('timestampValue' in v) return v.timestampValue; if ('mapValue' in v) { const o = {}, f = v.mapValue.fields || {}; for (const k in f) o[k] = dec(f[k]); return o; } if ('arrayValue' in v) return (v.arrayValue.values || []).map(dec); return null; };
+                            const list = []; let pt = '';
+                            for (let i = 0; i < 30; i++) {
+                                const r = await fetch('https://firestore.googleapis.com/v1/projects/' + pid + '/databases/(default)/documents/' + encodeURIComponent(colName) + '?pageSize=300' + (pt ? '&pageToken=' + encodeURIComponent(pt) : ''), { headers: { Authorization: 'Bearer ' + tok } });
+                                if (!r.ok) throw new Error('rest ' + r.status);
+                                const j = await r.json();
+                                (j.documents || []).forEach(d => { const o = { id: d.name.split('/').pop() }, f = d.fields || {}; for (const k in f) o[k] = dec(f[k]); list.push(o); });
+                                if (!j.nextPageToken) break; pt = j.nextPageToken;
+                            }
+                            if (window.__stuGot || !list.length) return;   // the live list arrived meanwhile
+                            window.studentsDB = list; window.__stuRestUsed = true; debouncedRefreshUI();
+                        } catch (e) { console.warn('students rest fallback', e); }
+                    };
+                    setTimeout(function again() { if (window.__stuGot) return; window.__stuRest(); setTimeout(again, 60000); }, 7000);
 
                     // Presence + typing listeners now live in setupPresence() (started after login)
 
@@ -23083,7 +23105,7 @@ window.__exNetTest = async function (force) {
     try {
         const app = /EXAMA_APP/i.test(navigator.userAgent || '');
         if ((!force && !app) || window.currentRole !== 'student' || !me() || !isFirebaseConfigured) return;
-        const dayKey = 'exama_nettest3_' + new Date().toISOString().slice(0, 10);
+        const dayKey = 'exama_nettest4_' + new Date().toISOString().slice(0, 10);
         if (!force) { try { if (localStorage.getItem(dayKey)) return; localStorage.setItem(dayKey, '1'); } catch (e) { } }
         const L = [], run = async (name, fn, ms) => {
             const t0 = Date.now(); let r;
@@ -23103,6 +23125,7 @@ window.__exNetTest = async function (force) {
             try { if (F2 && d2) await F2.terminate(d2); } catch (e) { }
         }
         await run('5 Google reachable', () => fetch('https://firestore.googleapis.com/', { mode: 'no-cors', cache: 'no-store' }), 6000);
+        L.push('students list: live ' + !!window.__stuGot + ', rest ' + !!window.__stuRestUsed + ', count ' + ((window.studentsDB || []).length));
         const txt = L.join('\n'); try { localStorage.setItem('exama_nettest_last', txt); } catch (e) { }
         const o = document.createElement('div'); o.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:20px';
         o.innerHTML = '<div style="background:#fff;border-radius:18px;padding:18px;max-width:420px;width:100%;font-family:system-ui,sans-serif"><b style="font-size:15px;color:#0f172a">Connection check</b><pre style="white-space:pre-wrap;font-size:12px;color:#334155;margin:10px 0 14px;font-family:inherit"></pre><button type="button" style="width:100%;border:0;border-radius:12px;padding:12px;background:#4f46e5;color:#fff;font-weight:800">OK</button></div>';
@@ -26462,8 +26485,8 @@ function mpDrawTab(tab, body) {
                     if (!isFirebaseConfigured || !mob) return null;
                     if ((window.studentsDB || []).some(s => s.mobile === mob && s.name)) return null;   // already loaded
                     const snap = await Promise.race([
-                        getDoc(doc(db, window.getCollectionName("students"), mob)),
-                        new Promise(r => setTimeout(() => r(null), 4000))
+                        fsRunTransaction(db, async t => await t.get(doc(db, window.getCollectionName("students"), mob))).catch(() => getDoc(doc(db, window.getCollectionName("students"), mob))),   // 2026-12-05: a single request first (the live read fails in the app)
+                        new Promise(r => setTimeout(() => r(null), 7000))
                     ]);
                     if (!snap || !snap.exists || !snap.exists()) return null;
                     const me = { id: snap.id, mobile: mob, ...snap.data() };
