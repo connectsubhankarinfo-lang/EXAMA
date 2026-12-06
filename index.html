@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-06 (ar): PICTURES (DP) NOT SHOWING FOR ANYBODY, although the students list is loaded (connection check: live true, rest true, count 3). So the pictures themselves fail to load in the app. (1) Script dp-drive-fallback now keeps a chain: a Google Drive / Google image link that fails (error, or no answer for 12 s on a small / round picture) is retried through the other public routes of the same file, one by one, without a referrer: lh3 image host (=s400), drive thumbnail, drive.usercontent, uc?export=view. The route that works is remembered on the phone (localStorage exama_dp_route) and tried first next time. The page's own onerror (remove / default picture) runs only when ALL routes failed; a round picture with nothing left shows a plain person placeholder instead of an empty grey circle. (2) A ui-avatars.com letter picture that cannot be loaded is redrawn locally as the same letters (SVG, no network); name=Exama (the placeholder the bottom bar checks for) is left alone. (3) imgCache.fetchBlob: a hung request is aborted after 12 s so it no longer holds one of the 3 download slots forever. (4) The connection check shows again once (key exama_nettest5_) and now also tests the pictures: the saved DP link (id shortened), the 4 routes, ui-avatars, github, a fetch of the DP bytes, and how many students have a DP. Send a screenshot of it.
 Change 2026-12-06 (aq): NO DP / NO STUDENTS AFTER LOGIN, REAL CAUSE. The live students listener set window.__stuGot = true for ANY snapshot, also the EMPTY one the offline cache delivers after ~10 s when the live connection fails in the app, so the REST fallback from (an) stopped for good and studentsDB stayed empty (no DP for anybody; the name still showed from localStorage). Now: (1) the listener uses includeMetadataChanges and sets __stuGot only for a snapshot that came from the SERVER; an empty / older cache snapshot is ignored and never replaces a list read by REST; (2) __stuRest first runs after 3 s, retries every 8 s until it works once, then every 60 s until the live list works, asks for a fresh login token after a failure, and does not redraw when nothing changed; (3) script dp-drive-fallback: an <img> with a Google Drive link that fails to load is retried once through lh3.googleusercontent.com/d/<id>=s400.
 Change 2026-12-05 (ap): COIN NOTIFICATION IN THE APP: wPush now calls median 'push.show' (new, median_bridge.dart) so the phone shows the wallet notification itself (PushRenderer, category wallet, amount hidden on the lock screen); if that call fails or the app is old, it falls back to the old remote push. The browser is unchanged.
 Change 2026-12-05 (ao): the grey / black / white theme for Budget Manager, Budget Room and Track Budget was tried and REMOVED again at the owner's request (the original green theme is back, nothing else changed).
@@ -425,19 +426,91 @@ window.escJsAttr = function (x) { return window.escHtml(String(x == null ? '' : 
 </script>
 <script>window.getOtherStudentsMobiles = function() { return (window.studentsDB || []).map(s => s.mobile).filter(m => m !== window.loggedInMobile); };</script>
 
-<script id="dp-drive-fallback">/* 2026-12-06: any <img> whose Google Drive link fails to load is retried ONCE through the Google image host (lh3...), which accepts hot-linking. Pictures that load normally are never touched. */
+<script id="dp-drive-fallback">/* 2026-12-06 (ar): PICTURES THAT FAIL TO LOAD.
+   (1) A Google Drive / Google image link that fails (error, or no answer for 12 s on a small or round picture) is retried through the other public routes of the SAME file, one by one, without a referrer:
+       lh3 image host, Drive thumbnail, drive.usercontent, uc?export=view. The route that works is remembered on this phone (localStorage exama_dp_route) and tried first next time.
+       The page's own onerror (remove / default picture) only runs when ALL routes failed. A round picture (profile photo) with nothing left gets a plain person placeholder instead of an empty grey circle.
+   (2) A ui-avatars.com letter picture that cannot be loaded is redrawn locally as the same letters (SVG, no network). name=Exama is left alone: the bottom bar uses it to know "no real photo yet".
+   Pictures that load normally are never touched. */
 (function () {
-  window.addEventListener('error', function (e) {
-    try {
-      var im = e.target; if (!im || im.tagName !== 'IMG' || im.dataset.dpfix) return;
-      var u = im.getAttribute('src') || '';
-      var m = /drive\.google\.com\//i.test(u) && (u.match(/[?&]id=([\w-]{20,})/) || u.match(/\/d\/([\w-]{20,})/));
-      if (!m) return;
-      im.dataset.dpfix = '1';
-      e.stopImmediatePropagation();   // the page's own onerror (remove / default picture) only runs if this second try fails too
-      im.src = 'https://lh3.googleusercontent.com/d/' + m[1] + '=s400';
-    } catch (x) { }
-  }, true);
+  try {
+    var W = window, D = document, route = -1;
+    try { var r0 = parseInt(localStorage.getItem('exama_dp_route'), 10); if (r0 >= 0 && r0 <= 3) route = r0; } catch (e) { }
+    var HOST = /^https?:\/\/(?:[\w-]+\.)*(?:drive\.google\.com|docs\.google\.com|drive\.usercontent\.google\.com|googleusercontent\.com)\//i;
+    function gid(u) { if (!u || !HOST.test(u)) return ''; var m = u.match(/[?&]id=([\w-]{20,})/) || u.match(/\/d\/([\w-]{20,})/); return m ? m[1] : ''; }
+    var BASE = [
+      function (i) { return 'https://lh3.googleusercontent.com/d/' + i + '=s400'; },
+      function (i) { return 'https://drive.google.com/thumbnail?id=' + i + '&sz=w400'; },
+      function (i) { return 'https://drive.usercontent.google.com/download?id=' + i + '&export=view&authuser=0'; },
+      function (i) { return 'https://drive.google.com/uc?export=view&id=' + i; }
+    ];
+    function order() { var o = [], i; if (route >= 0) o.push(route); for (i = 0; i < BASE.length; i++) if (i !== route) o.push(i); return o; }
+    var PERSON = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='#e2e8f0'/><circle cx='50' cy='38' r='17' fill='#94a3b8'/><path d='M16 92c4-22 19-32 34-32s30 10 34 32z' fill='#94a3b8'/></svg>");
+    function initialsSvg(name, bg) {
+      var w = String(name).trim().split(/\s+/), t = w.length > 1 ? (w[0].charAt(0) + w[1].charAt(0)) : String(name).trim().slice(0, 2);
+      t = t.toUpperCase().replace(/[&<>"']/g, '');
+      bg = /^[0-9a-f]{3,8}$/i.test(bg || '') ? '#' + bg : '#4f46e5';
+      return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='" + bg + "'/><text x='50' y='50' dy='.35em' text-anchor='middle' font-family='Arial,Helvetica,sans-serif' font-weight='700' font-size='42' fill='#fff'>" + t + "</text></svg>");
+    }
+    /* try the next route for this picture; false = every route has been tried */
+    function tryNext(im, u) {
+      var id = gid(u) || im.__dpid; if (!id) return false;
+      im.__dpid = id;
+      if (im.__dpExp !== u || !im.__dpT) im.__dpT = {};   // the page set this picture itself: a new round
+      var T = im.__dpT; T[u] = 1;
+      var o = order();
+      for (var k = 0; k < o.length; k++) {
+        var c = BASE[o[k]](id);
+        if (!T[c]) { T[c] = 1; im.__dpExp = c; try { im.referrerPolicy = 'no-referrer'; } catch (e) { } im.src = c; return true; }
+      }
+      return false;
+    }
+    W.addEventListener('error', function (e) {
+      try {
+        var im = e.target; if (!im || im.tagName !== 'IMG') return;
+        var u = im.getAttribute('src') || '';
+        if (gid(u)) {
+          if (tryNext(im, u)) { e.stopImmediatePropagation(); return; }
+          if (!im.__dpDead && im.classList.contains('rounded-full') && !im.hasAttribute('onerror')) { im.__dpDead = 1; im.src = PERSON; }   // nothing left to try
+          return;
+        }
+        var m = /^https?:\/\/ui-avatars\.com\/api\/?\?(.*)$/i.exec(u);
+        if (m && !im.__uia) {
+          var q = new URLSearchParams(m[1]), nm = (q.get('name') || '').trim();
+          if (nm && !/^exama$/i.test(nm)) { im.__uia = 1; e.stopImmediatePropagation(); im.src = initialsSvg(nm, q.get('background')); }
+        }
+      } catch (x) { }
+    }, true);
+    /* remember the route that worked (a picture's load event stops at document, it never reaches window) */
+    D.addEventListener('load', function (e) {
+      try {
+        var im = e.target; if (!im || im.tagName !== 'IMG' || !im.__dpid) return;
+        var u = im.getAttribute('src') || '';
+        for (var k = 0; k < BASE.length; k++) if (BASE[k](im.__dpid) === u) { if (route !== k) { route = k; try { localStorage.setItem('exama_dp_route', String(k)); } catch (x) { } } return; }
+      } catch (x) { }
+    }, true);
+    /* a request that never answers raises no error: after 12 s a small / round Google picture that has not loaded moves on to the next route */
+    function watch(im) {
+      try {
+        var u = im.getAttribute('src'); if (!u || im.__dpW === u || !gid(u) || im.loading === 'lazy') return;
+        im.__dpW = u;
+        setTimeout(function () {
+          try {
+            if (!im.isConnected || im.getAttribute('src') !== u || (im.complete && im.naturalWidth > 0)) return;
+            if (!(im.classList.contains('rounded-full') || (im.offsetWidth > 0 && im.offsetWidth <= 160))) return;
+            tryNext(im, u);
+          } catch (x) { }
+        }, 12000);
+      } catch (x) { }
+    }
+    var Q = [], QT = 0;
+    function add(n) { if (!n || n.nodeType !== 1 || Q.length > 400) return; if (n.tagName === 'IMG') Q.push(n); else if (n.querySelectorAll) { var l = n.querySelectorAll('img'); for (var i = 0; i < l.length && Q.length <= 400; i++) Q.push(l[i]); } }
+    function flush() { QT = 0; var a = Q; Q = []; for (var i = 0; i < a.length; i++) watch(a[i]); }
+    if (W.MutationObserver) new MutationObserver(function (ms) {
+      for (var i = 0; i < ms.length; i++) { var m = ms[i]; if (m.type === 'attributes') add(m.target); else for (var j = 0; j < m.addedNodes.length; j++) add(m.addedNodes[j]); }
+      if (!QT && Q.length) QT = setTimeout(flush, 500);
+    }).observe(D.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  } catch (e) { }
 })();
 </script>
 <script id="img-cache-js">
@@ -481,7 +554,9 @@ window.escJsAttr = function (x) { return window.escHtml(String(x == null ? '' : 
         if (m) tries.push('https://lh3.googleusercontent.com/d/' + m[1]);          // Drive links often block fetch(); this host allows it
         return tries.reduce(function (p, u) {
             return p.catch(function () {
-                return fetch(u, { mode: 'cors', credentials: 'omit' }).then(function (r) { if (!r.ok) throw 0; return r.blob(); })
+                var ac = window.AbortController ? new AbortController() : null, tm = ac ? setTimeout(function () { try { ac.abort(); } catch (e) { } }, 12000) : 0;   // 2026-12-06 (ar): a hung request no longer holds one of the 3 download slots forever
+                return fetch(u, ac ? { mode: 'cors', credentials: 'omit', signal: ac.signal } : { mode: 'cors', credentials: 'omit' }).then(function (r) { if (!r.ok) throw 0; return r.blob(); })
+                    .then(function (b) { clearTimeout(tm); return b; }, function (e) { clearTimeout(tm); throw e; })
                     .then(function (b) { if (!/^image\//.test(b.type) || !b.size || b.size > MAX) throw 0; return b; });
             });
         }, Promise.reject());
@@ -23142,7 +23217,7 @@ window.__exNetTest = async function (force) {
     try {
         const app = /EXAMA_APP/i.test(navigator.userAgent || '');
         if ((!force && !app) || window.currentRole !== 'student' || !me() || !isFirebaseConfigured) return;
-        const dayKey = 'exama_nettest4_' + new Date().toISOString().slice(0, 10);
+        const dayKey = 'exama_nettest5_' + new Date().toISOString().slice(0, 10);
         if (!force) { try { if (localStorage.getItem(dayKey)) return; localStorage.setItem(dayKey, '1'); } catch (e) { } }
         const L = [], run = async (name, fn, ms) => {
             const t0 = Date.now(); let r;
@@ -23152,6 +23227,21 @@ window.__exNetTest = async function (force) {
         };
         L.push('In app: ' + app + ' | online: ' + navigator.onLine);
         try { const e = await navigator.storage.estimate(); L.push('Storage used: ' + Math.round(e.usage / 1048576) + ' MB of ' + Math.round(e.quota / 1048576) + ' MB'); } catch (e) { L.push('Storage: unknown'); }
+        // 2026-12-06 (ar): PICTURE TESTS. Every picture is loaded the way the page does it. OK = it showed, FAIL = error, NO ANSWER = nothing after 8 s.
+        try {
+            const imgT = (url, np) => new Promise(res => { const t0 = Date.now(), im = new Image(); let d = 0; const fin = r => { if (d) return; d = 1; clearTimeout(tm); res(r + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)'); }; const tm = setTimeout(() => fin('NO ANSWER'), 8000); if (np) { try { im.referrerPolicy = 'no-referrer'; } catch (e) { } } im.onload = () => fin(im.naturalWidth > 0 ? 'OK' : 'EMPTY'); im.onerror = () => fin('FAIL'); im.src = url; });
+            const byt = url => Promise.race([fetch(url, { mode: 'cors', credentials: 'omit' }).then(r => r.ok ? r.blob().then(b => 'OK ' + Math.round(b.size / 1024) + ' KB') : 'HTTP ' + r.status).catch(() => 'FAIL'), new Promise(x => setTimeout(() => x('NO ANSWER'), 8000))]);
+            const mine = (window.studentsDB || []).find(x => String(x.mobile) === String(me())) || {};
+            const du = String(mine.dpUrl || ''), dm = du.match(/[?&]id=([\w-]{20,})/) || du.match(/\/d\/([\w-]{20,})/), did = dm ? dm[1] : '';
+            L.push('My DP link: ' + (du ? (did ? du.replace(did, did.slice(0, 6) + '~') : du).slice(0, 70) : 'NONE saved for me'));
+            const jobs = [['Pic ui-avatars', imgT('https://ui-avatars.com/api/?name=Test&background=4f46e5&color=fff&size=64', 0)], ['Pic github', imgT('https://raw.githubusercontent.com/connectsubhankarinfo-lang/EXAMA/main/icon-512.png', 0)]];
+            if (du) jobs.push(['DP as saved', imgT(du, 0)]);
+            if (did) jobs.push(['DP route 1 lh3', imgT('https://lh3.googleusercontent.com/d/' + did + '=s400', 1)], ['DP route 2 thumbnail', imgT('https://drive.google.com/thumbnail?id=' + did + '&sz=w400', 1)], ['DP route 3 usercontent', imgT('https://drive.usercontent.google.com/download?id=' + did + '&export=view&authuser=0', 1)], ['DP route 4 uc view', imgT('https://drive.google.com/uc?export=view&id=' + did, 1)], ['DP bytes (fetch lh3)', byt('https://lh3.googleusercontent.com/d/' + did + '=s400')]);
+            const rs = await Promise.all(jobs.map(j => j[1]));
+            jobs.forEach((j, i) => L.push(j[0] + ': ' + rs[i]));
+            let rt = 'none'; try { rt = localStorage.getItem('exama_dp_route') || 'none'; } catch (e) { }
+            L.push('Learned DP route: ' + rt);
+        } catch (e) { L.push('Picture tests: could not run'); }
         await run('1 Database read', () => getDocsFromServer(query(collection(db, COL('wallets'), me(), 'tx'), limit(1))), 8000);
         await run('2 Database write', () => setDoc(wRef(), { netTest: Date.now() }, { merge: true }), 8000);
         await run('3 Coin transaction', () => fsRunTransaction(db, async t => { await t.get(wRef()); }), 10000);
@@ -23162,7 +23252,7 @@ window.__exNetTest = async function (force) {
             try { if (F2 && d2) await F2.terminate(d2); } catch (e) { }
         }
         await run('5 Google reachable', () => fetch('https://firestore.googleapis.com/', { mode: 'no-cors', cache: 'no-store' }), 6000);
-        L.push('students list: live ' + !!window.__stuGot + ', rest ' + !!window.__stuRestUsed + ', count ' + ((window.studentsDB || []).length));
+        L.push('students list: live ' + !!window.__stuGot + ', rest ' + !!window.__stuRestUsed + ', count ' + ((window.studentsDB || []).length) + ', with DP ' + ((window.studentsDB || []).filter(x => x && x.dpUrl).length));
         const txt = L.join('\n'); try { localStorage.setItem('exama_nettest_last', txt); } catch (e) { }
         const o = document.createElement('div'); o.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:20px';
         o.innerHTML = '<div style="background:#fff;border-radius:18px;padding:18px;max-width:420px;width:100%;font-family:system-ui,sans-serif"><b style="font-size:15px;color:#0f172a">Connection check</b><pre style="white-space:pre-wrap;font-size:12px;color:#334155;margin:10px 0 14px;font-family:inherit"></pre><button type="button" style="width:100%;border:0;border-radius:12px;padding:12px;background:#4f46e5;color:#fff;font-weight:800">OK</button></div>';
