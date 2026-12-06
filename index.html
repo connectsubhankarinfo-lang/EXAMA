@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-06 (aq): NO DP / NO STUDENTS AFTER LOGIN, REAL CAUSE. The live students listener set window.__stuGot = true for ANY snapshot, also the EMPTY one the offline cache delivers after ~10 s when the live connection fails in the app, so the REST fallback from (an) stopped for good and studentsDB stayed empty (no DP for anybody; the name still showed from localStorage). Now: (1) the listener uses includeMetadataChanges and sets __stuGot only for a snapshot that came from the SERVER; an empty / older cache snapshot is ignored and never replaces a list read by REST; (2) __stuRest first runs after 3 s, retries every 8 s until it works once, then every 60 s until the live list works, asks for a fresh login token after a failure, and does not redraw when nothing changed; (3) script dp-drive-fallback: an <img> with a Google Drive link that fails to load is retried once through lh3.googleusercontent.com/d/<id>=s400.
 Change 2026-12-05 (ap): COIN NOTIFICATION IN THE APP: wPush now calls median 'push.show' (new, median_bridge.dart) so the phone shows the wallet notification itself (PushRenderer, category wallet, amount hidden on the lock screen); if that call fails or the app is old, it falls back to the old remote push. The browser is unchanged.
 Change 2026-12-05 (ao): the grey / black / white theme for Budget Manager, Budget Room and Track Budget was tried and REMOVED again at the owner's request (the original green theme is back, nothing else changed).
 Change 2026-12-05 (ao): STUDY COINS AFTER THE SESSION ENDS: liveTick (step 2) used to pay +5 (and +2 extra) the moment the running session reached 4 h. Now it waits until the session has ended (status COMPLETED, or the session window is over: sesEndMs); the requirement (4 h studied) is unchanged. The yesterday check in evaluate() is unchanged.
@@ -424,6 +425,21 @@ window.escJsAttr = function (x) { return window.escHtml(String(x == null ? '' : 
 </script>
 <script>window.getOtherStudentsMobiles = function() { return (window.studentsDB || []).map(s => s.mobile).filter(m => m !== window.loggedInMobile); };</script>
 
+<script id="dp-drive-fallback">/* 2026-12-06: any <img> whose Google Drive link fails to load is retried ONCE through the Google image host (lh3...), which accepts hot-linking. Pictures that load normally are never touched. */
+(function () {
+  window.addEventListener('error', function (e) {
+    try {
+      var im = e.target; if (!im || im.tagName !== 'IMG' || im.dataset.dpfix) return;
+      var u = im.getAttribute('src') || '';
+      var m = /drive\.google\.com\//i.test(u) && (u.match(/[?&]id=([\w-]{20,})/) || u.match(/\/d\/([\w-]{20,})/));
+      if (!m) return;
+      im.dataset.dpfix = '1';
+      e.stopImmediatePropagation();   // the page's own onerror (remove / default picture) only runs if this second try fails too
+      im.src = 'https://lh3.googleusercontent.com/d/' + m[1] + '=s400';
+    } catch (x) { }
+  }, true);
+})();
+</script>
 <script id="img-cache-js">
 /* Profile picture / cover cache + compressor.
    imgCache.get(key, url): returns a local copy (blob:) instantly when THIS exact url is already saved on the device,
@@ -19589,9 +19605,14 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     await new Promise(r => requestAnimationFrame(r));
                     window.__stuTries = 0;
                     window.__attachStudents = function () {
-                    onSnapshot(collection(db, window.getCollectionName("students")), (snapshot) => {
-                        window.__stuTries = 0; window.__stuNeedsReattach = false; window.__stuGot = true;
+                    onSnapshot(collection(db, window.getCollectionName("students")), { includeMetadataChanges: true }, (snapshot) => {
+                        window.__stuTries = 0; window.__stuNeedsReattach = false;
+                        // 2026-12-06: with offline storage on, a phone whose live connection fails still gets an EMPTY (or old) snapshot from its cache after a few seconds.
+                        // That used to set __stuGot = true, so the REST fallback below stopped for good and no DP / student ever showed. Only a snapshot that came from the server counts as live now.
+                        const __fromCache = !!(snapshot.metadata && snapshot.metadata.fromCache);
+                        if (!__fromCache) window.__stuGot = true;
                         try { window.__arMark && window.__arMark('students'); } catch (e) { }
+                        if (__fromCache && (snapshot.empty || (window.__stuRestUsed && (window.studentsDB || []).length))) return;   // never replace a list read by REST with an empty / older cache snapshot
                         window.studentsDB = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
                         // remember the logged-in student's name so the next start can say "Welcome Back, <name>"
                         try { if (window.currentRole === 'student' && window.loggedInMobile) { const me = window.studentsDB.find(x => x.mobile === window.loggedInMobile); if (me && me.name && localStorage.getItem('exama_name') !== me.name) localStorage.setItem('exama_name', me.name); } } catch (e) { }
@@ -19616,7 +19637,7 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     window.__stuRest = async function () {
                         try {
                             if (window.__stuGot || !auth || !auth.currentUser || !isFirebaseConfigured) return;
-                            const tok = await auth.currentUser.getIdToken();
+                            const tok = await auth.currentUser.getIdToken(!!window.__stuRestFail);   // after a failure ask for a fresh token
                             const pid = (db.app && db.app.options && db.app.options.projectId) || firebaseConfig.projectId, colName = window.getCollectionName('students');
                             const dec = v => { if (!v) return null; if ('stringValue' in v) return v.stringValue; if ('integerValue' in v) return Number(v.integerValue); if ('doubleValue' in v) return v.doubleValue; if ('booleanValue' in v) return v.booleanValue; if ('timestampValue' in v) return v.timestampValue; if ('mapValue' in v) { const o = {}, f = v.mapValue.fields || {}; for (const k in f) o[k] = dec(f[k]); return o; } if ('arrayValue' in v) return (v.arrayValue.values || []).map(dec); return null; };
                             const list = []; let pt = '';
@@ -19628,10 +19649,12 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                                 if (!j.nextPageToken) break; pt = j.nextPageToken;
                             }
                             if (window.__stuGot || !list.length) return;   // the live list arrived meanwhile
-                            window.studentsDB = list; window.__stuRestUsed = true; debouncedRefreshUI();
-                        } catch (e) { console.warn('students rest fallback', e); }
+                            window.__stuRestFail = 0;
+                            let same = false; try { same = window.__stuRestUsed && JSON.stringify(list) === JSON.stringify(window.studentsDB); } catch (e) { }
+                            window.studentsDB = list; window.__stuRestUsed = true; if (!same) debouncedRefreshUI();
+                        } catch (e) { window.__stuRestFail = (window.__stuRestFail || 0) + 1; console.warn('students rest fallback', e); }
                     };
-                    setTimeout(function again() { if (window.__stuGot) return; window.__stuRest(); setTimeout(again, 60000); }, 7000);
+                    setTimeout(async function again() { if (window.__stuGot) return; try { await window.__stuRest(); } catch (e) { } setTimeout(again, window.__stuRestUsed ? 60000 : 8000); }, 3000);   // 2026-12-06: first try after 3 s, then every 8 s until it works once, then every 60 s
 
                     // Presence + typing listeners now live in setupPresence() (started after login)
 
