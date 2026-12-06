@@ -14,7 +14,9 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-05 (ap): COIN NOTIFICATION IN THE APP: wPush now calls median 'push.show' (new, median_bridge.dart) so the phone shows the wallet notification itself (PushRenderer, category wallet, amount hidden on the lock screen); if that call fails or the app is old, it falls back to the old remote push. The browser is unchanged.
 Change 2026-12-05 (ao): the grey / black / white theme for Budget Manager, Budget Room and Track Budget was tried and REMOVED again at the owner's request (the original green theme is back, nothing else changed).
+Change 2026-12-05 (ao): STUDY COINS AFTER THE SESSION ENDS: liveTick (step 2) used to pay +5 (and +2 extra) the moment the running session reached 4 h. Now it waits until the session has ended (status COMPLETED, or the session window is over: sesEndMs); the requirement (4 h studied) is unchanged. The yesterday check in evaluate() is unchanged.
 Change 2026-12-05 (an): NO DP AFTER LOGIN in the app = the live students list never arrived (streaming connection fails in the app). (1) useFetchStreams:false from (al) is removed again (it gave no gain and may have made the live connection worse). (2) window.__stuRest: if the live students list has not arrived after 7 s, the list is read with plain REST requests (same login token) and refreshed every 60 s until the live list works (flags: window.__stuGot, window.__stuRestUsed). (3) __loadMyProfile reads the own profile with a single-request transaction first. The connection check shows again once (key exama_nettest4_).
 Change 2026-12-05 (am): APP SAVING WORKAROUND (the 2nd connection check showed the same: read = unavailable, write = no answer, transaction OK). (1) saveBudgetTransaction now sends the transaction as a write-only transaction (single request, same ids as the fallback queued batch) and adds it to window.budgetsDB at once. (2) The coin check (evaluate) reads the wallet document with getDocSafe (falls back to a transaction read), because the normal read failed and kept evalOk false, so no coin was ever paid. (3) The connection check now also tries 4 connection modes on a spare Firestore (see __exNetTest tests 6-9). The check shows again once (key exama_nettest3_).
 Change 2026-12-05 (al): FIRESTORE IN THE APP: the connection check on the phone showed database read = ERROR unavailable, database write = no answer in 8 s, but the coin transaction OK and Google reachable. So the streaming connection (used by reads / writes / listeners) fails while single requests work. The app now also sets useFetchStreams:false next to experimentalForceLongPolling (the usual fix for Android WebView). The connection check shows again once after this change (key exama_nettest2_).
@@ -22825,7 +22827,17 @@ const myRuns = async () => { if (_runs && Date.now() - _runsAt < 20000) return _
 // One coin entry, exactly once (entry id = key, checked inside a transaction). Balance never goes below 0.
 const PQ = [];   // coin changes waiting to be announced as ONE push (Notice Board sound, 'exam' channel)
 const COIN_PUSH_ALWAYS = true;   // true = every coin change also sends a real push (even while the app is open). false = while the app is open only the in-app message shows.
-const wPush = (t, m, to, d) => { try { const f = window.sendOneSignalPush || (typeof sendOneSignalPush === 'function' ? sendOneSignalPush : null); if (f) f(t, m, null, { category: 'exam', ttl: 21600, data: Object.assign({ noNav: 1, coin: 1 }, d || {}) }, to); } catch (e) { } };
+const wPush = (t, m, to, d) => {
+    // 2026-12-05: inside the app the notification is shown on this phone directly (a push sent from the phone to the same phone did not show while the app was open). The browser keeps the normal push.
+    try {
+        if (window.EXAMA_NATIVE && window.flutter_inappwebview && Array.isArray(to) && to.length === 1 && String(to[0]) === me()) {
+            Promise.resolve(window.flutter_inappwebview.callHandler('median', 'push.show', { title: t, body: m })).then(r => { if (!(r && r.ok === true)) sendRemote(); }, () => sendRemote());
+            return;
+        }
+    } catch (e) { }
+    sendRemote();
+    function sendRemote() { try { const f = window.sendOneSignalPush || (typeof sendOneSignalPush === 'function' ? sendOneSignalPush : null); if (f) f(t, m, null, { category: 'exam', ttl: 21600, data: Object.assign({ noNav: 1, coin: 1 }, d || {}) }, to); } catch (e) { } }
+};
 const sg = n => (n > 0 ? '+' : n < 0 ? '\u2212' : '') + Math.abs(n);
 const dLab = s => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || ''); return m ? new Date(+m[3], +m[2] - 1, +m[1]).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : ''; };
 function flushPush(live) {
@@ -23078,9 +23090,10 @@ async function liveTick() {
             const km = (window.fitnessDB || []).filter(l => String(l.mobile) === me() && l.date === ds && !l.isAbsent).reduce((a, l) => a + (parseFloat(l.distance) || 0), 0);
             if (km >= goal - 0.001) { await award('run_' + tk, 5, 'Run goal completed', ds); if (km > goal + 0.001) await award('runbonus_' + tk, 2, 'Extra run bonus', ds); }
         }
-        // 2. 4-hour study session done: +5 at once (+2 when beaten)
+        // 2. 4-hour study session done: +5 (+2 when beaten), paid when the session has ENDED
         for (const x of ses) {
             const ms = sesMs(x), sk = String(x.sessionType || 's').split(' ')[0];
+            if (x.status !== 'COMPLETED' && Date.now() < sesEndMs(x)) continue;   // 2026-12-05: the study coins (and the extra bonus) are paid only AFTER the session has ended (End pressed, or the session time is over), not while it is still running
             if (ms >= 14400000 - 60000) { await award('study_' + tk + '_' + sk, 5, (x.sessionType || 'Study') + ' session (4h) done', ds); if (ms > 14400000 + 60000) await award('studybonus_' + tk + '_' + sk, 2, (x.sessionType || 'Study') + ' extra study bonus', ds); }
         }
         // 3. FINES (absent run, absent study sessions, failed exam) are NOT charged here any more: they wait until the day is over (midnight check in evaluate / examCheck).
