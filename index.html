@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-07 (as): PICTURES STILL NOT SHOWING, NOW WITH THE PHONE'S OWN TEST. Connection check on the phone: ui-avatars OK, github OK, but my DP link (drive.google.com/thumbnail?id=...&sz=w1200) FAILS on ALL 4 Google routes (lh3, thumbnail, usercontent, uc view, and a fetch of lh3) after 3-4 s, while the students list is fine (count 3, with DP 3). So Google's picture hosts do not deliver these files to this phone (file not public any more, or those hosts blocked on that network). The Drive Apps Script already has doGet ?action=image&id=... (returns {success, base64, mimeType}, used for question images), which reads the file as its owner and goes over script.google.com, the same path the uploads use. Now: (1) script dp-drive-fallback has a new route 4 = that Apps Script, tried second (after lh3) for small / round pictures, and FIRST once it has worked on this phone (localStorage exama_dp_route = 4); window.__driveViaScript(id) gives the Blob (max 2 at a time, one request per file) and window.__dpSwapId(id, blobUrl) puts the local copy into every picture of that file that is not showing yet. (2) imgCache.fetchBlob ends with the same Apps Script route (and skips the Google routes when route 4 is learned), so profile photos and covers are saved on the phone after the first time and then show instantly and offline; pump() swaps the pictures on screen as soon as the copy is saved. (3) The connection check (next daily run) also shows 'DP via Apps Script' and whether the two Google hosts ANSWER at all (no-cors) so a network block can be told from a file that is not public.
 Change 2026-12-06 (ar): PICTURES (DP) NOT SHOWING FOR ANYBODY, although the students list is loaded (connection check: live true, rest true, count 3). So the pictures themselves fail to load in the app. (1) Script dp-drive-fallback now keeps a chain: a Google Drive / Google image link that fails (error, or no answer for 12 s on a small / round picture) is retried through the other public routes of the same file, one by one, without a referrer: lh3 image host (=s400), drive thumbnail, drive.usercontent, uc?export=view. The route that works is remembered on the phone (localStorage exama_dp_route) and tried first next time. The page's own onerror (remove / default picture) runs only when ALL routes failed; a round picture with nothing left shows a plain person placeholder instead of an empty grey circle. (2) A ui-avatars.com letter picture that cannot be loaded is redrawn locally as the same letters (SVG, no network); name=Exama (the placeholder the bottom bar checks for) is left alone. (3) imgCache.fetchBlob: a hung request is aborted after 12 s so it no longer holds one of the 3 download slots forever. (4) The connection check shows again once (key exama_nettest5_) and now also tests the pictures: the saved DP link (id shortened), the 4 routes, ui-avatars, github, a fetch of the DP bytes, and how many students have a DP. Send a screenshot of it.
 Change 2026-12-06 (aq): NO DP / NO STUDENTS AFTER LOGIN, REAL CAUSE. The live students listener set window.__stuGot = true for ANY snapshot, also the EMPTY one the offline cache delivers after ~10 s when the live connection fails in the app, so the REST fallback from (an) stopped for good and studentsDB stayed empty (no DP for anybody; the name still showed from localStorage). Now: (1) the listener uses includeMetadataChanges and sets __stuGot only for a snapshot that came from the SERVER; an empty / older cache snapshot is ignored and never replaces a list read by REST; (2) __stuRest first runs after 3 s, retries every 8 s until it works once, then every 60 s until the live list works, asks for a fresh login token after a failure, and does not redraw when nothing changed; (3) script dp-drive-fallback: an <img> with a Google Drive link that fails to load is retried once through lh3.googleusercontent.com/d/<id>=s400.
 Change 2026-12-05 (ap): COIN NOTIFICATION IN THE APP: wPush now calls median 'push.show' (new, median_bridge.dart) so the phone shows the wallet notification itself (PushRenderer, category wallet, amount hidden on the lock screen); if that call fails or the app is old, it falls back to the old remote push. The browser is unchanged.
@@ -426,31 +427,80 @@ window.escJsAttr = function (x) { return window.escHtml(String(x == null ? '' : 
 </script>
 <script>window.getOtherStudentsMobiles = function() { return (window.studentsDB || []).map(s => s.mobile).filter(m => m !== window.loggedInMobile); };</script>
 
-<script id="dp-drive-fallback">/* 2026-12-06 (ar): PICTURES THAT FAIL TO LOAD.
-   (1) A Google Drive / Google image link that fails (error, or no answer for 12 s on a small or round picture) is retried through the other public routes of the SAME file, one by one, without a referrer:
-       lh3 image host, Drive thumbnail, drive.usercontent, uc?export=view. The route that works is remembered on this phone (localStorage exama_dp_route) and tried first next time.
+<script id="dp-drive-fallback">/* 2026-12-06 (ar) + 2026-12-07 (as): PICTURES THAT FAIL TO LOAD.
+   (1) A Google Drive / Google image link that fails (error, or no answer for 12 s on a small or round picture) is retried through the other routes for the SAME file, one by one, without a referrer:
+       0 lh3 image host, 4 the Drive Apps Script (?action=image: the script reads the file as its owner and sends it back as base64, so it works even when the file is not public or Google's image hosts are
+       blocked on this phone), 1 Drive thumbnail, 2 drive.usercontent, 3 uc?export=view. The route that works is remembered on this phone (localStorage exama_dp_route) and tried first next time.
        The page's own onerror (remove / default picture) only runs when ALL routes failed. A round picture (profile photo) with nothing left gets a plain person placeholder instead of an empty grey circle.
+       window.__driveViaScript(id) -> Promise<Blob> is also used by imgCache.fetchBlob, which keeps the picture on the phone, so after the first time it shows instantly and offline.
    (2) A ui-avatars.com letter picture that cannot be loaded is redrawn locally as the same letters (SVG, no network). name=Exama is left alone: the bottom bar uses it to know "no real photo yet".
    Pictures that load normally are never touched. */
 (function () {
   try {
     var W = window, D = document, route = -1;
-    try { var r0 = parseInt(localStorage.getItem('exama_dp_route'), 10); if (r0 >= 0 && r0 <= 3) route = r0; } catch (e) { }
+    try { var r0 = parseInt(localStorage.getItem('exama_dp_route'), 10); if (r0 >= 0 && r0 <= 4) route = r0; } catch (e) { }
     var HOST = /^https?:\/\/(?:[\w-]+\.)*(?:drive\.google\.com|docs\.google\.com|drive\.usercontent\.google\.com|googleusercontent\.com)\//i;
     function gid(u) { if (!u || !HOST.test(u)) return ''; var m = u.match(/[?&]id=([\w-]{20,})/) || u.match(/\/d\/([\w-]{20,})/); return m ? m[1] : ''; }
+    W.__dpGid = gid;
     var BASE = [
       function (i) { return 'https://lh3.googleusercontent.com/d/' + i + '=s400'; },
       function (i) { return 'https://drive.google.com/thumbnail?id=' + i + '&sz=w400'; },
       function (i) { return 'https://drive.usercontent.google.com/download?id=' + i + '&export=view&authuser=0'; },
       function (i) { return 'https://drive.google.com/uc?export=view&id=' + i; }
-    ];
-    function order() { var o = [], i; if (route >= 0) o.push(route); for (i = 0; i < BASE.length; i++) if (i !== route) o.push(i); return o; }
+    ];   // route numbers 0..3 = these, route 4 = the Apps Script
+    function order() { var b = [0, 4, 1, 2, 3], o = [], i; if (route >= 0) o.push(route); for (i = 0; i < b.length; i++) if (b[i] !== route) o.push(b[i]); return o; }
     var PERSON = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='#e2e8f0'/><circle cx='50' cy='38' r='17' fill='#94a3b8'/><path d='M16 92c4-22 19-32 34-32s30 10 34 32z' fill='#94a3b8'/></svg>");
     function initialsSvg(name, bg) {
       var w = String(name).trim().split(/\s+/), t = w.length > 1 ? (w[0].charAt(0) + w[1].charAt(0)) : String(name).trim().slice(0, 2);
       t = t.toUpperCase().replace(/[&<>"']/g, '');
       bg = /^[0-9a-f]{3,8}$/i.test(bg || '') ? '#' + bg : '#4f46e5';
       return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='" + bg + "'/><text x='50' y='50' dy='.35em' text-anchor='middle' font-family='Arial,Helvetica,sans-serif' font-weight='700' font-size='42' fill='#fff'>" + t + "</text></svg>");
+    }
+    /* ---- route 4: the Drive Apps Script hands the file over (at most 2 at a time, one request per file) ---- */
+    var SQ = [], SA = 0, SP = {};
+    function pumpS() {
+      while (SA < 2 && SQ.length) (function (j) {
+        var api = W.EXAMA_DRIVE_API; if (!api) { j.rej(new Error('no script address')); return; }
+        SA++;
+        var ac = W.AbortController ? new AbortController() : null, tm = ac ? setTimeout(function () { try { ac.abort(); } catch (e) { } }, 30000) : 0;
+        fetch(api + '?action=image&id=' + encodeURIComponent(j.id), ac ? { signal: ac.signal } : {}).then(function (r) { return r.json(); }).then(function (o) {
+          if (!o || !o.success || !o.base64) throw new Error((o && (o.error || o.message)) || 'script sent no picture');
+          var bin = atob(o.base64), arr = new Uint8Array(bin.length), i;
+          for (i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          var b = new Blob([arr], { type: /^image\//.test(o.mimeType || '') ? o.mimeType : 'image/jpeg' });
+          if (!b.size || b.size > 3 * 1024 * 1024) throw new Error('picture too big');
+          return b;
+        }).then(function (b) { clearTimeout(tm); SA--; j.res(b); pumpS(); }, function (e) { clearTimeout(tm); SA--; j.rej(e); pumpS(); });
+      })(SQ.shift());
+    }
+    W.__driveViaScript = function (id) {
+      if (SP[id]) return SP[id];
+      var p = new Promise(function (res, rej) { SQ.push({ id: id, res: res, rej: rej }); pumpS(); });
+      SP[id] = p; p.catch(function () { if (SP[id] === p) delete SP[id]; });   // a failure may be tried again later
+      return p;
+    };
+    /* every picture of this Drive file that is not showing yet gets the local copy */
+    W.__dpSwapId = function (id, obj) {
+      try {
+        var l = D.querySelectorAll('img');
+        for (var i = 0; i < l.length; i++) {
+          var im = l[i], s = im.getAttribute('src') || '';
+          if (s === obj || !(gid(s) === id || im.__dpid === id)) continue;
+          if (im.complete && im.naturalWidth > 0 && !im.__dpDead) continue;   // already showing fine
+          im.__dpDead = 0; im.__dpExp = obj; im.src = obj;
+        }
+      } catch (e) { }
+    };
+    function small(im) { return im.classList.contains('rounded-full') || (im.offsetWidth > 0 && im.offsetWidth <= 200); }   // the script route is for profile-size pictures only, not big pages
+    function viaScript(im, id) {
+      W.__driveViaScript(id).then(function (b) {
+        var obj = URL.createObjectURL(b);
+        route = 4; try { localStorage.setItem('exama_dp_route', '4'); } catch (x) { }
+        im.__dpDead = 0; im.__dpExp = obj; im.src = obj;
+        W.__dpSwapId(id, obj);
+      }, function () {
+        try { im.dispatchEvent(new Event('error')); } catch (x) { }   // nothing worked: let the page's own onerror run
+      });
     }
     /* try the next route for this picture; false = every route has been tried */
     function tryNext(im, u) {
@@ -460,6 +510,10 @@ window.escJsAttr = function (x) { return window.escHtml(String(x == null ? '' : 
       var T = im.__dpT; T[u] = 1;
       var o = order();
       for (var k = 0; k < o.length; k++) {
+        if (o[k] === 4) {
+          if (T.script || !W.EXAMA_DRIVE_API || !small(im)) continue;
+          T.script = 1; viaScript(im, id); return true;
+        }
         var c = BASE[o[k]](id);
         if (!T[c]) { T[c] = 1; im.__dpExp = c; try { im.referrerPolicy = 'no-referrer'; } catch (e) { } im.src = c; return true; }
       }
@@ -550,8 +604,9 @@ window.escJsAttr = function (x) { return window.escHtml(String(x == null ? '' : 
         var obj = URL.createObjectURL(blob); mem[k] = { url: url, obj: obj }; byUrl[url] = obj; return obj;
     }
     function fetchBlob(url) {
-        var tries = [url], m = url.match(/drive\.google\.com\/[^\s]*[?&]id=([\w-]+)/) || url.match(/drive\.google\.com\/(?:file\/)?d\/([\w-]+)/);
+        var tries = [url], m = url.match(/drive\.google\.com\/[^\s]*[?&]id=([\w-]+)/) || url.match(/drive\.google\.com\/(?:file\/)?d\/([\w-]+)/) || url.match(/googleusercontent\.com\/d\/([\w-]+)/);
         if (m) tries.push('https://lh3.googleusercontent.com/d/' + m[1]);          // Drive links often block fetch(); this host allows it
+        try { if (m && localStorage.getItem('exama_dp_route') === '4') tries = []; } catch (e) { }   // 2026-12-07 (as): Google's picture hosts did not work on this phone, go straight to the Apps Script
         return tries.reduce(function (p, u) {
             return p.catch(function () {
                 var ac = window.AbortController ? new AbortController() : null, tm = ac ? setTimeout(function () { try { ac.abort(); } catch (e) { } }, 12000) : 0;   // 2026-12-06 (ar): a hung request no longer holds one of the 3 download slots forever
@@ -559,7 +614,11 @@ window.escJsAttr = function (x) { return window.escHtml(String(x == null ? '' : 
                     .then(function (b) { clearTimeout(tm); return b; }, function (e) { clearTimeout(tm); throw e; })
                     .then(function (b) { if (!/^image\//.test(b.type) || !b.size || b.size > MAX) throw 0; return b; });
             });
-        }, Promise.reject());
+        }, Promise.reject()).catch(function () {
+            // 2026-12-07 (as): last route = the Drive Apps Script reads the file as its owner (works when the file is not public / Google's picture hosts are blocked)
+            if (!m || !window.__driveViaScript || !window.EXAMA_DRIVE_API) throw 0;
+            return window.__driveViaScript(m[1]).then(function (b) { if (!/^image\//.test(b.type) || !b.size || b.size > MAX) throw 0; return b; });
+        });
     }
     function pump() {
         while (active < 3 && queue.length) {
@@ -567,7 +626,8 @@ window.escJsAttr = function (x) { return window.escHtml(String(x == null ? '' : 
                 var id = j.k + '|' + j.url; active++;
                 fetchBlob(j.url).then(function (b) {
                     if (mem[j.k] && mem[j.k].url === j.url) return;
-                    remember(j.k, j.url, b);
+                    var obj = remember(j.k, j.url, b);
+                    try { var gi = window.__dpGid && window.__dpGid(j.url); if (gi && window.__dpSwapId) window.__dpSwapId(gi, obj); } catch (e) { }   // pictures on screen that failed get the saved copy now
                     return run('readwrite', function (st) { return st.put({ k: j.k, url: j.url, blob: b, t: Date.now() }); });
                 }).catch(function () { bad[id] = 1; }).then(function () { active--; delete busy[id]; pump(); });
             })(queue.shift());
@@ -23237,6 +23297,10 @@ window.__exNetTest = async function (force) {
             const jobs = [['Pic ui-avatars', imgT('https://ui-avatars.com/api/?name=Test&background=4f46e5&color=fff&size=64', 0)], ['Pic github', imgT('https://raw.githubusercontent.com/connectsubhankarinfo-lang/EXAMA/main/icon-512.png', 0)]];
             if (du) jobs.push(['DP as saved', imgT(du, 0)]);
             if (did) jobs.push(['DP route 1 lh3', imgT('https://lh3.googleusercontent.com/d/' + did + '=s400', 1)], ['DP route 2 thumbnail', imgT('https://drive.google.com/thumbnail?id=' + did + '&sz=w400', 1)], ['DP route 3 usercontent', imgT('https://drive.usercontent.google.com/download?id=' + did + '&export=view&authuser=0', 1)], ['DP route 4 uc view', imgT('https://drive.google.com/uc?export=view&id=' + did, 1)], ['DP bytes (fetch lh3)', byt('https://lh3.googleusercontent.com/d/' + did + '=s400')]);
+            // 2026-12-07 (as): does the Drive Apps Script hand the file over, and do Google's two picture hosts ANSWER at all? (no-cors: 'server answered' = connection fine, the file itself is refused; 'NO CONNECTION' = blocked on this network)
+            const reach = u => Promise.race([fetch(u, { mode: 'no-cors', credentials: 'omit' }).then(() => 'server answered', () => 'NO CONNECTION'), new Promise(x => setTimeout(() => x('NO ANSWER'), 8000))]);
+            if (did && window.__driveViaScript) jobs.push(['DP via Apps Script', (async () => { const t0 = Date.now(); try { const b = await Promise.race([window.__driveViaScript(did), new Promise((_, rj) => setTimeout(() => rj(new Error('NO ANSWER after 20 s')), 20000))]); return 'OK ' + Math.round(b.size / 1024) + ' KB (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)'; } catch (e) { return 'FAIL ' + String((e && e.message) || e).slice(0, 40); } })()]);
+            if (did) jobs.push(['drive host', reach('https://drive.google.com/thumbnail?id=' + did + '&sz=w64')], ['lh3 host', reach('https://lh3.googleusercontent.com/d/' + did + '=s64')]);
             const rs = await Promise.all(jobs.map(j => j[1]));
             jobs.forEach((j, i) => L.push(j[0] + ': ' + rs[i]));
             let rt = 'none'; try { rt = localStorage.getItem('exama_dp_route') || 'none'; } catch (e) { }
