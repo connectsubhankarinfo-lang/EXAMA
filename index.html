@@ -14,6 +14,8 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-10 (av): WATCH-ONLY HEART RATE + IMPORT WATCH WORKOUT. (1) Heart-rate lines on the run card now show ONLY for people whose watch has sent heart-rate readings (a flag rt_hrseen_<mobile>, set when the Health card or the run card finds readings); everyone else sees nothing at all (no 'connect' message, no 'no readings' message). (2) New button on the Health card, shown only to those people: IMPORT WATCH WORKOUT. It looks at the last 2 days of Health Connect data (distance + heart rate), finds workouts of 10+ min, 1+ km, jogging speed or faster, with watch heart rate inside, skips ones already in the run list, and imports the chosen one as a normal run (source 'watch', no GPS route) and opens its run card with the heart rate. People who connected before this version see ALLOW WORKOUT IMPORT first (Distance permission). Read on the phone only.
+Change 2026-12-09 (au): HEART RATE ON EVERY RUN CARD. When a run finishes (and when an old run is opened from Run History) the card now reads the heart rate from Health Connect (median.healthBridge, the same on-phone link as the Health card) for the run's time window and shows average / min / max bpm under the card, and as a line on the card picture itself. If the watch has not synced yet it says so (tap to check again; a new run also re-checks once after 45 s); if Health Connect is not connected it says to connect it on the Health card; in a normal browser nothing is shown. Read on the phone only: nothing is uploaded, only a small copy of the result is kept in this phone's localStorage (rt_hr_...). Everything is in try/catch, so a failure can never stop the run or the card.
 Change 2026-12-09 (at): THE DRIVE SCRIPT HAS A NEW ADDRESS. window.EXAMA_DRIVE_API now points to the new Apps Script deployment (v5.0: one folder per purpose dp / cover / notice / script / qa / annotation / material / chat_img / chat_doc / run, ?action=image, ?action=ytsearch, delete). The mail script address (MAIL.url) is a different script and was NOT changed. Pictures uploaded to the OLD script's folders keep their old links, which may no longer open; they have to be uploaded again.
 Change 2026-12-07 (as): PICTURES STILL NOT SHOWING, NOW WITH THE PHONE'S OWN TEST. Connection check on the phone: ui-avatars OK, github OK, but my DP link (drive.google.com/thumbnail?id=...&sz=w1200) FAILS on ALL 4 Google routes (lh3, thumbnail, usercontent, uc view, and a fetch of lh3) after 3-4 s, while the students list is fine (count 3, with DP 3). So Google's picture hosts do not deliver these files to this phone (file not public any more, or those hosts blocked on that network). The Drive Apps Script already has doGet ?action=image&id=... (returns {success, base64, mimeType}, used for question images), which reads the file as its owner and goes over script.google.com, the same path the uploads use. Now: (1) script dp-drive-fallback has a new route 4 = that Apps Script, tried second (after lh3) for small / round pictures, and FIRST once it has worked on this phone (localStorage exama_dp_route = 4); window.__driveViaScript(id) gives the Blob (max 2 at a time, one request per file) and window.__dpSwapId(id, blobUrl) puts the local copy into every picture of that file that is not showing yet. (2) imgCache.fetchBlob ends with the same Apps Script route (and skips the Google routes when route 4 is learned), so profile photos and covers are saved on the phone after the first time and then show instantly and offline; pump() swaps the pictures on screen as soon as the copy is saved. (3) The connection check (next daily run) also shows 'DP via Apps Script' and whether the two Google hosts ANSWER at all (no-cors) so a network block can be told from a file that is not public.
 Change 2026-12-06 (ar): PICTURES (DP) NOT SHOWING FOR ANYBODY, although the students list is loaded (connection check: live true, rest true, count 3). So the pictures themselves fail to load in the app. (1) Script dp-drive-fallback now keeps a chain: a Google Drive / Google image link that fails (error, or no answer for 12 s on a small / round picture) is retried through the other public routes of the same file, one by one, without a referrer: lh3 image host (=s400), drive thumbnail, drive.usercontent, uc?export=view. The route that works is remembered on the phone (localStorage exama_dp_route) and tried first next time. The page's own onerror (remove / default picture) runs only when ALL routes failed; a round picture with nothing left shows a plain person placeholder instead of an empty grey circle. (2) A ui-avatars.com letter picture that cannot be loaded is redrawn locally as the same letters (SVG, no network); name=Exama (the placeholder the bottom bar checks for) is left alone. (3) imgCache.fetchBlob: a hung request is aborted after 12 s so it no longer holds one of the 3 download slots forever. (4) The connection check shows again once (key exama_nettest5_) and now also tests the pictures: the saved DP link (id shortened), the 4 routes, ui-avatars, github, a fetch of the DP bytes, and how many students have a DP. Send a screenshot of it.
@@ -22619,6 +22621,7 @@ function drawCard(d, mode, k, target) {
     // numbers
     txt(d.km, d.km.length > 4 ? 270 : 330, 1470);
     txt('KILOMETERS', 40, 1545, { c: '#fb7185', s: 18, i: false });
+    if (d.hr && d.hr.avg) txt('\u2665 AVG ' + d.hr.avg + '  \u2022  MAX ' + d.hr.max + ' BPM', 32, 1602, { c: '#fda4af', w: 800, i: false, s: 3 });
     const cols = [['TIME', d.time], ['PACE /KM', d.pace], ['CALORIES', d.cal]];
     cols.forEach((a, i) => { const cx = 210 + i * 330; txt(a[1], 84, 1688, { x: cx }); txt(a[0], 26, 1734, { x: cx, c: 'rgba(255,255,255,.7)', w: 800, i: false, s: 5 }); if (i) { x.fillStyle = 'rgba(255,255,255,.2)'; x.fillRect(cx - 165, 1630, 2, 120); } });
     txt(d.name, 36, 1830, { w: 800, i: false, s: 6 });
@@ -22886,6 +22889,69 @@ async function loadRemote(d) {
     } catch (e) { console.warn('run photo load', e); if (cur === d) setStatus('The photo could not be loaded. Tap to try again.', 'err', () => loadRemote(d)); }
 }
 
+// ---------- HEART RATE from the watch (Health Connect), read on this phone only: nothing is uploaded, and a failure can never stop the card ----------
+const hrBridge = () => { try { const m = window.median || window.gonative; return (m && m.healthBridge && typeof m.healthBridge.getData === 'function') ? m.healthBridge : null; } catch (e) { return null; } };
+const hrConnected = () => { try { const mo = String(window.loggedInMobile || ''); if (localStorage.getItem('fh_on_' + mo) !== '1') return false; const p = JSON.parse(localStorage.getItem('fh_perm_' + mo) || 'null'); return !Array.isArray(p) || p.indexOf('heartRate') > -1; } catch (e) { return false; } };
+const hrSeen = () => { try { const mo = String(window.loggedInMobile || ''); if (localStorage.getItem('rt_hrseen_' + mo) === '1') return true; const c = JSON.parse(localStorage.getItem('fh_cache_' + mo) || 'null'); if (c && c.hr) { localStorage.setItem('rt_hrseen_' + mo, '1'); return true; } } catch (e) { } return false; };
+const hrKey = d => 'rt_hr_' + String(d.mobile || window.loggedInMobile || '') + '_' + String(d.logId || '');
+const hrWindow = d => {
+    if (d.hrWin && d.hrWin[0] && d.hrWin[1]) return d.hrWin;
+    const ts = Number(d.timestamp) || 0, dur = toSec(d.time) * 1000;
+    return (ts && dur) ? [ts - dur, ts] : null;
+};
+function hrStats(res, a, b) {
+    const dd = (res && res.data) || res || {}, rows = Array.isArray(dd.heartRate) ? dd.heartRate : [], vals = [];
+    const ms = z => { const v = (typeof z === 'number') ? z : Date.parse(z); return isFinite(v) ? v : null; };
+    const num = r => { const v = parseFloat(r.value != null ? r.value : (r.bpm != null ? r.bpm : (r.beatsPerMinute != null ? r.beatsPerMinute : r.average))); return (isFinite(v) && v >= 25 && v <= 250) ? v : null; };
+    rows.forEach(r => {
+        if (!r) return;
+        if (Array.isArray(r.samples)) { r.samples.forEach(sm => { const t = ms(sm && (sm.time || sm.timestamp || sm.start)), v = sm ? num(sm) : null; if (t != null && v != null && t >= a - 30000 && t <= b + 60000) vals.push(v); }); return; }
+        const t0 = ms(r.start || r.startTime || r.timestamp || r.time || r.end), t1 = ms(r.end || r.endTime || r.start || r.startTime || r.timestamp || r.time), v = num(r);
+        if (t0 == null || v == null) return;
+        if ((t1 == null ? t0 : t1) >= a - 30000 && t0 <= b + 60000) vals.push(v);
+    });
+    if (!vals.length) return null;
+    return { avg: Math.round(vals.reduce((p, v) => p + v, 0) / vals.length), min: Math.round(Math.min.apply(null, vals)), max: Math.round(Math.max.apply(null, vals)), n: vals.length };
+}
+async function hrRead(a, b) {
+    const br = hrBridge(); if (!br) return null;
+    const res = await Promise.race([br.getData({ dataTypes: ['heartRate'], startDate: new Date(a - 60000).toISOString(), endDate: new Date(Math.min(b + 120000, Date.now() + 60000)).toISOString(), bucket: 'raw' }), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 20000))]);
+    return hrStats(res, a, b);
+}
+function hrPaint(d) {
+    const el = $('rtc-hr'); if (!el || cur !== d) return;
+    const st = d.hrState, h = d.hr;
+    el.style.display = (!st || st === 'na' || st === 'off' || (st !== 'ok' && !hrSeen())) ? 'none' : 'block';   // only people whose watch sends heart rate see anything el.style.cursor = 'default'; el.style.textDecoration = 'none'; el.onclick = null;
+    el.style.color = st === 'ok' ? '#fda4af' : 'rgba(255,255,255,.65)';
+    if (st === 'loading') el.textContent = '♥ Reading your heart rate…';
+    else if (st === 'ok' && h) el.textContent = '♥ Heart rate: avg ' + h.avg + ' • min ' + h.min + ' • max ' + h.max + ' bpm (' + h.n + ' readings)';
+    else if (st === 'off') el.textContent = '♥ Connect Health Connect on the Health card to add your watch heart rate.';
+    else if (st === 'none' || st === 'err') { el.textContent = '♥ No heart-rate readings for this run yet. Your watch may not have synced. Tap to check again.'; el.style.cursor = 'pointer'; el.style.textDecoration = 'underline'; el.onclick = () => hrLoad(d, true); }
+}
+async function hrLoad(d, force) {
+    try {
+        if (!d || d.hrBusy) return;
+        if (!hrBridge()) { d.hrState = 'na'; return hrPaint(d); }
+        if (!d.canEdit && !force) { try { const c = JSON.parse(localStorage.getItem(hrKey(d)) || 'null'); if (c && c.avg) { d.hr = c; d.hrState = 'ok'; hrPaint(d); if (cur === d) render(); return; } } catch (e) { } }
+        if (!hrConnected()) { d.hrState = 'off'; return hrPaint(d); }
+        const w = hrWindow(d); if (!w) { d.hrState = 'na'; return hrPaint(d); }
+        d.hrBusy = true; d.hrState = 'loading'; hrPaint(d);
+        let h = null, bad = false;
+        try { h = await hrRead(w[0], w[1]); } catch (e) { bad = true; console.warn('run heart rate', e); }
+        d.hrBusy = false;
+        if (h) {
+            d.hr = h; d.hrState = 'ok'; try { localStorage.setItem('rt_hrseen_' + String(window.loggedInMobile || ''), '1'); } catch (e) { }
+            const save = () => { try { if (d.logId) localStorage.setItem(hrKey(d), JSON.stringify(h)); } catch (e) { } };
+            save(); if (d.savePending) d.savePending.then(save, () => { });
+            if (cur === d) render();
+        } else {
+            d.hrState = bad ? 'err' : 'none';
+            if (cur === d && d.canEdit && !d.hrRetried) { d.hrRetried = true; setTimeout(() => { if (cur === d && d.hrState !== 'ok') hrLoad(d, true); }, 45000); }   // a fresh run: the watch usually syncs within a minute
+        }
+        hrPaint(d);
+    } catch (e) { try { d.hrBusy = false; console.warn('run heart rate', e); } catch (x) { } }
+}
+
 // ---------- overlay ----------
 function open(d, o) {
     o = o || {}; window.rtCardClose(); cur = d;
@@ -22899,6 +22965,7 @@ function open(d, o) {
             + '<button type="button" onclick="window.rtCardPick(\'cam\')" style="' + BT + 'width:100%;background:#fff;color:#09090b"><i class="fa-solid fa-camera" style="margin-right:8px"></i><span id="rtc-cam-t">TAKE PHOTO</span></button>'
             + '<p id="rtc-status" style="font-size:12px;font-weight:600;text-align:center;line-height:1.35;min-height:16px;color:rgba(255,255,255,.65)">Take a photo to personalise your run card.</p>'
             + '<input id="rtc-cam" type="file" accept="image/*" capture="environment" onchange="window.rtCardFile(this)" style="display:none"><input id="rtc-gal" type="file" accept="image/*" onchange="window.rtCardFile(this)" style="display:none"></div>' : '<p id="rtc-status" style="font-size:12px;font-weight:600;text-align:center;min-height:16px;color:rgba(255,255,255,.65)"></p>')
+        + '<p id="rtc-hr" style="display:none;font-size:12px;font-weight:700;text-align:center;line-height:1.35;max-width:420px;color:rgba(255,255,255,.65)"></p>'
         + '<div style="display:flex;gap:10px;width:100%;max-width:420px;justify-content:center"><button type="button" onclick="window.rtCardDownload()" style="' + BT + 'flex:1;background:linear-gradient(135deg,#f43f5e,#dc2626);color:#fff"><i class="fa-solid fa-download" style="margin-right:8px"></i><span id="rtc-dl-t">DOWNLOAD</span></button>'
         + '<button type="button" onclick="window.rtCardShare()" style="' + BT + 'flex:1;background:#fff;color:#09090b"><i class="fa-solid fa-share-nodes" style="margin-right:8px"></i><span id="rtc-sh-t">SHARE</span></button>'
         + '</div></div>';
@@ -22919,6 +22986,7 @@ window.rtOpenRun = function (id) {
         date: dt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).toUpperCase()
     };
     open(d, { title: 'RUN CARD' });
+    try { hrLoad(d); } catch (e) { }
     if (d.photoUrl) loadRemote(d);
 };
 
@@ -22928,6 +22996,7 @@ window.stopRunTracker = async function () {
     const s = S(); if (s.st === 'idle') return os.apply(this, arguments);
     const m = s.dist, sec = toSec(($('rt-time') || {}).textContent), segs = window.__rtRouteSnap ? window.__rtRouteSnap() : [];
     const st = (window.studentsDB || []).find(z => String(z.mobile) === String(window.loggedInMobile));
+    const __t0 = Number(s.t0) > 1e12 ? Number(s.t0) : 0, __end = Date.now();   // read before the tracker resets (heart-rate window)
     window.__lastSavedRun = null;
     const ok = m >= 10 && sec >= 30 && m / sec <= 6.5;   // same floor as the saver: every saved run gets a card
     const pr = os.apply(this, arguments);                // the database save keeps running in the background
@@ -22943,10 +23012,139 @@ window.stopRunTracker = async function () {
             if (sv) { d.logId = sv.id; d.timestamp = sv.timestamp; }
             else { d.saveFailed = true; if (cur === d) window.rtCardClose(); }   // not saved: close the card so the error message is visible
         }, () => { d.saveFailed = true; });
-        setTimeout(() => open(d, { title: 'RUN COMPLETE' }), 150);
+        try { d.hrWin = [__t0 || __end - sec * 1000, __end]; } catch (e) { }
+        setTimeout(() => { open(d, { title: 'RUN COMPLETE' }); try { hrLoad(d); } catch (e) { } }, 150);
     }
     return pr;
 };
+})();
+
+;(function () {
+// ===== IMPORT A WATCH WORKOUT (2026-12-10) =====
+// Only for people whose WATCH has sent heart-rate readings to Health Connect: a button on the Health card finds workouts the watch saved
+// (distance records that have heart-rate readings inside, 10+ min, 1+ km, jogging speed or faster) and turns one into a normal run record + run card.
+// Read on this phone only. Everything is guarded, so it can never break the Health card or the Run monitor. Without a watch nothing is shown.
+var W = window, D = document, LIST = [], lastScan = 0, busy = false, permNeed = false, msg = '';
+function me() { return String(W.loggedInMobile || ''); }
+function ls(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function lsw(k, v) { try { localStorage.setItem(k, v); } catch (e) { } }
+function bridge() { try { var m = W.median || W.gonative; return (m && m.healthBridge && typeof m.healthBridge.getData === 'function') ? m.healthBridge : null; } catch (e) { return null; } }
+function perm() { try { var p = JSON.parse(ls('fh_perm_' + me()) || 'null'); return Array.isArray(p) ? p : null; } catch (e) { return null; } }
+function watchPerson() {   // evidence that a watch sends heart rate: the Run card saw readings, or the Health card has a heart-rate value
+    if (ls('rt_hrseen_' + me()) === '1') return true;
+    try { var c = JSON.parse(ls('fh_cache_' + me()) || 'null'); if (c && c.hr) { lsw('rt_hrseen_' + me(), '1'); return true; } } catch (e) { }
+    return false;
+}
+function active() { return W.currentRole === 'student' && !!me() && !!bridge() && ls('fh_on_' + me()) === '1' && watchPerson(); }
+function ms(z) { var v = (typeof z === 'number') ? z : Date.parse(z); return isFinite(v) ? v : null; }
+function tmo(p, t) { return Promise.race([p, new Promise(function (_, no) { setTimeout(function () { no(new Error('slow')); }, t); })]); }
+function done() { try { var a = JSON.parse(ls('rt_imp_' + me()) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+function repaint() { try { if (W.fh && W.fh.repaint) W.fh.repaint(); } catch (e) { } }
+
+// pure: build workout sessions from raw distance + heart-rate rows (exported for testing)
+function sessions(dist, hr, myRuns, imported) {
+    var rows = [];
+    (dist || []).forEach(function (r) {
+        if (!r) return; var a = ms(r.start || r.startTime || r.timestamp || r.time), b = ms(r.end || r.endTime || r.start || r.startTime || r.timestamp), v = parseFloat(r.value != null ? r.value : r.distance);
+        if (a == null || b == null || !isFinite(v) || v <= 0) return; rows.push({ a: a, b: Math.max(a, b), v: v });
+    });
+    rows.sort(function (x, y) { return x.a - y.a; });
+    var out = [], cur = null;
+    rows.forEach(function (r) {
+        if (cur && r.a - cur.b <= 5 * 60000) { cur.b = Math.max(cur.b, r.b); cur.v += r.v; } else { if (cur) out.push(cur); cur = { a: r.a, b: r.b, v: r.v }; }
+    });
+    if (cur) out.push(cur);
+    var beats = [];
+    (hr || []).forEach(function (r) {
+        if (!r) return;
+        var put = function (t, v) { v = parseFloat(v); if (t != null && isFinite(v) && v >= 25 && v <= 250) beats.push([t, v]); };
+        if (Array.isArray(r.samples)) r.samples.forEach(function (s) { if (s) put(ms(s.time || s.timestamp || s.start), s.value != null ? s.value : (s.bpm != null ? s.bpm : s.beatsPerMinute)); });
+        else put(ms(r.start || r.startTime || r.timestamp || r.time || r.end), r.value != null ? r.value : (r.bpm != null ? r.bpm : r.average));
+    });
+    var res = [];
+    out.forEach(function (s) {
+        var m = s.v <= 60 ? s.v * 1000 : s.v;                // metres (a value of 60 or less can only be kilometres)
+        var dur = (s.b - s.a) / 1000, vs = [];
+        beats.forEach(function (x) { if (x[0] >= s.a - 30000 && x[0] <= s.b + 30000) vs.push(x[1]); });
+        if (dur < 600 || m < 1000 || m / dur < 1.6 || m / dur > 6.5 || vs.length < 3) return;   // 10+ min, 1+ km, pace between about 10:25 and 2:34 per km, and the watch sent heart rate
+        var dup = (myRuns || []).some(function (l) { var t = Number(l.timestamp) || 0, d = (parseFloat(l.time) || 0) * 60000; return t && t >= s.a - 600000 && (t - d) <= s.b + 600000; });
+        if (dup || (imported || []).indexOf(s.a) > -1) return;
+        res.push({ a: s.a, b: s.b, m: m, dur: dur, hr: { avg: Math.round(vs.reduce(function (p, v) { return p + v; }, 0) / vs.length), min: Math.round(Math.min.apply(null, vs)), max: Math.round(Math.max.apply(null, vs)), n: vs.length } });
+    });
+    return res.sort(function (x, y) { return y.a - x.a; }).slice(0, 8);
+}
+
+async function scan(force) {
+    try {
+        if (busy || !active()) return;
+        var p = perm(); if (p && p.indexOf('distance') < 0) { permNeed = true; repaint(); return; } permNeed = false;
+        if (!force && Date.now() - lastScan < 180000) return;
+        busy = true; lastScan = Date.now();
+        var now = Date.now(), from = new Date(now - 48 * 3600000).toISOString(), to = new Date(now + 60000).toISOString(), b = bridge();
+        var rd = await tmo(b.getData({ dataTypes: ['distance'], startDate: from, endDate: to, bucket: 'raw' }), 25000);
+        var rh = await tmo(b.getData({ dataTypes: ['heartRate'], startDate: from, endDate: to, bucket: 'raw' }), 25000);
+        var dd = (rd && rd.data) || rd || {}, hh = (rh && rh.data) || rh || {};
+        var mine = (W.fitnessDB || []).filter(function (l) { return String(l.mobile) === me(); });
+        LIST = sessions(Array.isArray(dd.distance) ? dd.distance : [], Array.isArray(hh.heartRate) ? hh.heartRate : [], mine, done());
+    } catch (e) { console.warn('watch scan', e); LIST = []; }
+    busy = false; repaint();
+}
+
+W.rtWatchBtn = function () {   // html for the Health card: empty unless this is a watch person
+    try {
+        if (!active()) return '';
+        if (permNeed) return '<button type="button" class="fh-btn" style="margin-top:10px;background:#e11d48" onclick="window.rtWatchAllow()">⌚ ALLOW WORKOUT IMPORT</button>' + (msg ? '<div class="fh-err">' + msg + '</div>' : '');
+        if (!LIST.length) return '';
+        return '<button type="button" class="fh-btn" style="margin-top:10px;background:#e11d48" onclick="window.rtWatchOpen()">⌚ IMPORT WATCH WORKOUT (' + LIST.length + ')</button>';
+    } catch (e) { return ''; }
+};
+W.rtWatchAllow = async function () {
+    try {
+        var b = bridge(); if (!b || typeof b.requestPermissions !== 'function') return;
+        var res = await tmo(b.requestPermissions(['distance', 'heartRate']), 120000), g = res && (res.granted || (res.data && res.data.granted) || res.permissions);
+        var ok = Array.isArray(g) ? g.map(String).indexOf('distance') > -1 : false;
+        if (ok) { var p = perm() || []; if (p.indexOf('distance') < 0) p.push('distance'); lsw('fh_perm_' + me(), JSON.stringify(p)); msg = ''; permNeed = false; scan(true); }
+        else { msg = 'Distance was not allowed. Open Health Connect > App permissions > Exama and allow Distance.'; repaint(); }
+    } catch (e) { msg = 'Could not ask for permission. Try again.'; repaint(); }
+};
+function fmtT(s) { s = Math.round(s); var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? h + 'h ' + m + 'm' : m + ' min'; }
+function fmtD(t) { try { return new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+W.rtWatchOpen = function () {
+    try {
+        var old = D.getElementById('rt-watch'); if (old) old.remove();
+        var p = D.createElement('div'); p.id = 'rt-watch';
+        p.style.cssText = 'position:fixed;inset:0;z-index:150;background:rgba(0,0,0,.8);display:flex;align-items:flex-end;justify-content:center;padding:0';
+        var rows = LIST.map(function (s, i) {
+            var km = s.m / 1000, pc = (s.dur / 60) / km, pm = Math.floor(pc), ps = Math.round((pc - pm) * 60); if (ps === 60) { pm++; ps = 0; }
+            return '<div style="display:flex;align-items:center;gap:10px;padding:12px 0;border-top:1px solid #e5e7eb"><div style="flex:1;min-width:0"><div style="font-weight:900;font-size:15px;color:#0f172a">' + km.toFixed(2) + ' km • ' + fmtT(s.dur) + '</div><div style="font-size:12px;color:#64748b;margin-top:2px">' + fmtD(s.a) + ' • ' + pm + ':' + (ps < 10 ? '0' : '') + ps + ' /km • ♥ ' + s.hr.avg + ' avg</div></div><button type="button" data-i="' + i + '" style="border:0;border-radius:99px;background:#e11d48;color:#fff;font-weight:900;font-size:12px;letter-spacing:.1em;padding:10px 16px">IMPORT</button></div>';
+        }).join('');
+        p.innerHTML = '<div style="width:100%;max-width:480px;background:#fff;border-radius:24px 24px 0 0;padding:20px 20px calc(20px + env(safe-area-inset-bottom,0px));max-height:80dvh;overflow-y:auto"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b style="font-size:13px;letter-spacing:.2em;color:#0f172a">WATCH WORKOUTS</b><button type="button" id="rt-watch-x" style="border:0;background:#f1f5f9;border-radius:99px;width:34px;height:34px;font-size:16px">✕</button></div><p style="font-size:12px;color:#64748b;margin:0 0 4px">Last 2 days, found from your watch data. A watch workout has no GPS route, so the card shows no route.</p>' + rows + '</div>';
+        D.body.appendChild(p);
+        p.addEventListener('click', function (e) {
+            if (e.target === p || e.target.id === 'rt-watch-x') { p.remove(); return; }
+            var bt = e.target.closest && e.target.closest('button[data-i]'); if (bt) imp(+bt.getAttribute('data-i'), bt, p);
+        });
+    } catch (e) { console.warn('watch open', e); }
+};
+async function imp(i, bt, p) {
+    var s = LIST[i]; if (!s || bt.disabled) return; bt.disabled = true; bt.textContent = 'SAVING…';
+    try {
+        var km = Math.round(s.m / 10) / 100, time = Math.max(0.5, Math.round(s.dur / 6) / 10), pc = time / km, pm = Math.floor(pc), pace = pm + ':' + Math.round((pc - pm) * 60).toString().padStart(2, '0').replace(/^60$/, '59');
+        var id = await W.dbSendFitnessLog({ mobile: W.loggedInMobile, distance: km, time: time, pace: pace, cals: Math.round(km * 60), date: W.formatDateDDMMYYYY(new Date(s.a)), timestamp: s.b, source: 'watch', avgSpeed: Math.round(km / (time / 60) * 10) / 10, shape: null, route: null });
+        var a = done(); a.push(s.a); lsw('rt_imp_' + me(), JSON.stringify(a.slice(-60)));
+        try { lsw('rt_hr_' + me() + '_' + id, JSON.stringify(s.hr)); } catch (e) { }
+        LIST = LIST.filter(function (z) { return z !== s; }); repaint(); p.remove();
+        if (W.showToast) W.showToast('Workout imported 🏃', km.toFixed(2) + ' km from your watch', 'success');
+        try { if (W.renderFitnessMonitor) W.renderFitnessMonitor(); } catch (e) { }
+        setTimeout(function () { try { if (W.rtOpenRun) W.rtOpenRun(id); } catch (e) { } }, 1600);
+    } catch (e) { console.warn('watch import', e); bt.disabled = false; bt.textContent = 'TRY AGAIN'; }
+}
+W.rtWatchScan = scan; W.__rtWatchSessions = sessions;
+function kick() { setTimeout(function () { scan(false); }, 2500); }
+W.addEventListener('hashchange', function () { if (W.location.hash === '#fitness') kick(); });
+D.addEventListener('visibilitychange', function () { if (!D.hidden && W.location.hash === '#fitness') kick(); });
+setInterval(function () { if (!D.hidden && W.location.hash === '#fitness') scan(false); }, 120000);
+(function boot() { var n = 0, t = setInterval(function () { if (W.location.hash === '#fitness' && W.currentRole === 'student') { clearInterval(t); kick(); } else if (++n > 40) clearInterval(t); }, 500); })();
 })();
 
 ;(function(){
@@ -48549,7 +48747,7 @@ html body #admin-view .xb:not(#_):not(#__):not(#___):not(#____):not(#_____):not(
    this phone's localStorage: nothing is uploaded. Every call is guarded, so the site still works in a normal browser (the card stays hidden). */
 (function () {
   var W = window, D = document;
-  var TYPES = ['steps', 'activeEnergy', 'exerciseTime', 'sleep', 'heartRate'];
+  var TYPES = ['steps', 'activeEnergy', 'exerciseTime', 'sleep', 'heartRate', 'distance'];
   var STEP_GOAL = 10000, STALE_MS = 120000;
   var S = { busy: false, msg: '', m: null, on: false, perm: null, ready: false, last: 0 };
 
@@ -48787,7 +48985,7 @@ html body #admin-view .xb:not(#_):not(#__):not(#___):not(#____):not(#_____):not(
         tile('c-teal', 'fa-stopwatch', dash(m.ex[i]), 'min', 'Exercise') +
         tile('c-indigo', 'fa-bed', m.night > 0 ? fmtMin(m.night) : '\u2014', '', 'Sleep') +
         tile('c-rose', 'fa-heart-pulse', m.hr ? n0(m.hr.avg) : '\u2014', 'bpm', 'Heart rate') +
-        '</div>';
+        '</div>' + (W.rtWatchBtn ? W.rtWatchBtn() : '');
     }
     el.innerHTML = h;
   }
@@ -48808,7 +49006,7 @@ html body #admin-view .xb:not(#_):not(#__):not(#___):not(#____):not(#_____):not(
       else if (++n > 16) { clearInterval(t); S.ready = false; paint(); }
     }, 500);
   }
-  W.fh = { connect: connect, sync: function () { sync(true); }, disconnect: disconnect, open: open, flip: flip };
+  W.fh = { connect: connect, sync: function () { sync(true); }, disconnect: disconnect, open: open, flip: flip, repaint: function () { try { paint(); } catch (e) { } } };
   /* a tap on the card (not on a button) turns it over */
   D.addEventListener('click', function (e) {
     var fl = flipEl(); if (!fl || !fl.classList.contains('has-fh') || !fl.contains(e.target)) return;
