@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-11 (bb): COIN ENGINE DIAGNOSTICS (wallet push in the app). Phone check of (ba): test 13 (app shows a wallet notification) answered OK, EXAMA_NATIVE true, but 'last wallet push: none yet' = since the page opened no coin change reached wPush in the app. So the open question is whether the coin engine (evaluate / liveTick) runs and pays inside the app. Now: evaluate and liveTick save their last failure in window.__wltDiag, award() saves the last coin entry in window.__wltLastAward, and the Connection check shows 'Coin engine: ready <evalOk> | last coin: ... | problem: ...'. No change to the coin rules. Key exama_nettest11_.
 Change 2026-12-11 (ba): WALLET PUSH IN THE APP, DIAGNOSTICS ONLY. The owner reports: fine / bonus coin notifications do not come when the coin change is made INSIDE the app (they come when it is made on the website). wPush already shows them through the app (median push.show, change ap); the open question is what the app answers. Now: wPush saves what it did in localStorage exama_wpush_last (app notification + the app's answer / app notification ERROR / remote push), the Connection check shows EXAMA_NATIVE and that line, and test 13 asks the app to show a test notification (OK = the app said ok; then look at the phone for a notification titled 'Connection check'). No change to when or how coin pushes are sent. Key exama_nettest10_.
 Change 2026-12-11 (az): IN THE APP, ALL DATABASE WRITES GO AS SINGLE REQUESTS. Cause found by the Connection check (aw, ax): inside the Android app the database WRITE stream never answers (app database and every spare mode, logged in or not), while reads and transactions work, and Chrome on the same phone and network saves fine; nothing in the Flutter code touches requests. So in the app (user agent EXAMA_APP) setDoc / updateDoc / addDoc / deleteDoc / writeBatch are now sent as write-only transactions (functions at the top of this script, raw ones are __rawSetDoc etc., window.__fsw for the places that import the functions themselves: profile photo and cover photo save, Telegram admin save / delete). If a transaction fails ONLY because there is no network, the normal queued write is used (kept and sent later). Browser unchanged. Switch off: localStorage exama_wtx = 'off'. The check: tests 2 and 11 still test the DIRECT write on purpose, new test 2b = the new way (must say OK), box shows the saving mode. NOT tested on a phone.
 Change 2026-12-11 (ax): CONNECTION CHECK, WRITE TESTS. Phone result of (aw): saved-data cache on, network resets 0 (the resume hook is NOT the cause), app database READ now OK but slow (5.2 s; the spare long-poll database needs 1.8 s), app database WRITE still no answer in 8 s and ALSO after a network reset (test 11), transaction OK, spare database like the app OK. So the app's WRITE stream is the broken part. New: test 1b = are old writes stuck in the app database queue (waitForPendingWrites, 4 s); every spare database mode (6-9) now also tries a WRITE (not logged in, so the server answers permission-denied = reached; if a mode hangs, that mode cannot write on this phone). Shows again today (key exama_nettest7_).
@@ -23271,6 +23272,7 @@ async function award(key, amount, title, date, quiet) {
         window.__wltBalance = nb;
         return 1;
     }), 20000);
+    window.__wltLastAward = key + ' ' + amount + (made ? ' paid' : ' already there') + (quiet ? ' (quiet)' : '') + ' at ' + new Date().toISOString().slice(11, 19) + ' UTC';
     mark(key); if (made && !quiet && nonZero(amount)) PQ.push({ amount: amount, title: title, date: date });
 }
 const nonZero = n => !!n;
@@ -23383,7 +23385,7 @@ async function evaluate(soft) {
         }
         await examCheck(s, w);
         liveW = w; evalOk = true; evalAt = Date.now(); if (!liveDay) liveDay = tk;   // from now on liveTick() keeps the wallet up to date by itself
-    } catch (e) { console.warn('wallet eval', e); }
+    } catch (e) { console.warn('wallet eval', e); window.__wltDiag = 'coin check failed: ' + String((e && (e.code || e.message)) || e).slice(0, 70) + ' at ' + new Date().toISOString().slice(11, 19) + ' UTC'; }
     try { flushPush(); } catch (e) { }
     busy = false;
 }
@@ -23516,7 +23518,7 @@ async function liveTick() {
         if (liveW.streakSince) await streakAward(streakCalc());
         // 6. Challenge Me: +10 coins for every day won. Normally paid the moment the check-in is saved (window.__wltChWin); today and yesterday are re-checked here in case that payment could not be made (no network).
         try { const W = window.__chWonDays ? window.__chWonDays() : []; for (const d of W) await award('chwin_' + d, 10, 'Challenge Me: day won', fd(pk(d))); } catch (e) { console.warn('wallet challenge coin', e); }
-    } catch (e) { console.warn('wallet live', e); }
+    } catch (e) { console.warn('wallet live', e); window.__wltDiag = 'live coin check failed: ' + String((e && (e.code || e.message)) || e).slice(0, 70) + ' at ' + new Date().toISOString().slice(11, 19) + ' UTC'; }
     const had = PQ.length; flushPush(true); liveBusy = false;
     if (had) wltRefreshUI();
     wltStreakUI();
@@ -23530,7 +23532,7 @@ window.__exNetTest = async function (force) {
     try {
         const app = /EXAMA_APP/i.test(navigator.userAgent || '');
         if ((!force && !app) || window.currentRole !== 'student' || !me() || !isFirebaseConfigured) return;
-        const dayKey = 'exama_nettest10_' + new Date().toISOString().slice(0, 10);
+        const dayKey = 'exama_nettest11_' + new Date().toISOString().slice(0, 10);
         if (!force) { try { if (localStorage.getItem(dayKey)) return; localStorage.setItem(dayKey, '1'); } catch (e) { } }
         const L = [], run = async (name, fn, ms) => {
             const t0 = Date.now(); let r;
@@ -23539,6 +23541,7 @@ window.__exNetTest = async function (force) {
             L.push(name + ': ' + (r.ok ? 'OK (' + s + ' s)' : r.err ? 'ERROR ' + String((r.err && (r.err.code || r.err.message)) || r.err).slice(0, 70) + ' (' + s + ' s)' : 'NO ANSWER after ' + (ms / 1000) + ' s'));
         };
         L.push('In app: ' + app + ' | online: ' + navigator.onLine + ' | app saves as: ' + (localStorage.getItem('exama_wtx') === 'off' ? 'direct (switched off)' : 'single requests'));
+        L.push('Coin engine: ready ' + (typeof evalOk !== 'undefined' ? evalOk : '?') + ' | last coin: ' + (window.__wltLastAward || 'none since start') + ' | problem: ' + (window.__wltDiag || 'none'));
         L.push('EXAMA_NATIVE: ' + !!window.EXAMA_NATIVE + ' | last wallet push: ' + (function () { try { return localStorage.getItem('exama_wpush_last') || 'none yet'; } catch (e) { return 'unknown'; } })());
         L.push('App database saved-data cache: ' + (window.__dbPersist || 'unknown') + ' | network resets since start: ' + (window.__dbResets || 0) + (window.__dbResetAt ? ' (last ' + Math.round((Date.now() - window.__dbResetAt) / 1000) + ' s ago)' : ''));
         try { const e = await navigator.storage.estimate(); L.push('Storage used: ' + Math.round(e.usage / 1048576) + ' MB of ' + Math.round(e.quota / 1048576) + ' MB'); } catch (e) { L.push('Storage: unknown'); }
