@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-10 (aw): CONNECTION CHECK, SHARPER (website only, temporary diagnostics, no change to how the app saves). Phone result of the check: (1) DP: all Google routes fail AND the Drive script answers 'No item with the given ID could be found', while both Google hosts answer = the picture FILE is gone (or belongs to the old script), it is not a network problem: upload the photo again. (2) Database: read = unavailable, write = no answer, transaction OK, BUT the 4 spare-database tests (6-9, no login) all reached Google, so streaming itself works on this phone; only the APP's own database object is stuck. The check now shows: whether the saved-data cache (enableIndexedDbPersistence) started (window.__dbPersist), how often the app reset its network (window.__dbResets, the resume hook of 2026-12-01), test 10 = read and test 11 = write on the app database AFTER a network reset (disableNetwork / enableNetwork), test 12 = a spare database set up like the app (long polling + saved-data cache). Tests 6-9 are folded into one line, the box scrolls on small screens, and a plain DP verdict line is added. Shows again today (key exama_nettest6_).
 Change 2026-12-10 (av): WATCH-ONLY HEART RATE + IMPORT WATCH WORKOUT. (1) Heart-rate lines on the run card now show ONLY for people whose watch has sent heart-rate readings (a flag rt_hrseen_<mobile>, set when the Health card or the run card finds readings); everyone else sees nothing at all (no 'connect' message, no 'no readings' message). (2) New button on the Health card, shown only to those people: IMPORT WATCH WORKOUT. It looks at the last 2 days of Health Connect data (distance + heart rate), finds workouts of 10+ min, 1+ km, jogging speed or faster, with watch heart rate inside, skips ones already in the run list, and imports the chosen one as a normal run (source 'watch', no GPS route) and opens its run card with the heart rate. People who connected before this version see ALLOW WORKOUT IMPORT first (Distance permission). Read on the phone only.
 Change 2026-12-09 (au): HEART RATE ON EVERY RUN CARD. When a run finishes (and when an old run is opened from Run History) the card now reads the heart rate from Health Connect (median.healthBridge, the same on-phone link as the Health card) for the run's time window and shows average / min / max bpm under the card, and as a line on the card picture itself. If the watch has not synced yet it says so (tap to check again; a new run also re-checks once after 45 s); if Health Connect is not connected it says to connect it on the Health card; in a normal browser nothing is shown. Read on the phone only: nothing is uploaded, only a small copy of the result is kept in this phone's localStorage (rt_hr_...). Everything is in try/catch, so a failure can never stop the run or the card.
 Change 2026-12-09 (at): THE DRIVE SCRIPT HAS A NEW ADDRESS. window.EXAMA_DRIVE_API now points to the new Apps Script deployment (v5.0: one folder per purpose dp / cover / notice / script / qa / annotation / material / chat_img / chat_doc / run, ?action=image, ?action=ytsearch, delete). The mail script address (MAIL.url) is a different script and was NOT changed. Pictures uploaded to the OLD script's folders keep their old links, which may no longer open; they have to be uploaded again.
@@ -11462,14 +11463,14 @@ setInterval(() => { attach(); tiles(); }, 1500);
                 const secondaryApp = initializeApp(firebaseConfig, "Secondary");
                 secondaryAuth = getAuth(secondaryApp);
 
-                enableIndexedDbPersistence(db).catch((err) => { /* Silently catch cache errors */ });
+                window.__dbPersist = 'starting'; enableIndexedDbPersistence(db).then(() => { window.__dbPersist = 'on'; }, (err) => { window.__dbPersist = 'FAILED ' + ((err && err.code) || err); /* still silent for the student; the connection check shows it */ });
 
                 // FIX (2026-12-01), app only: Android freezes the WebView in the background and Firestore then waits (back-off, up to a minute)
                 // before it reconnects, so coins and budget saves were late after coming back. Reconnect at once on resume / when the internet returns.
                 if (__exApp) {
                     let __hiddenAt = 0, __reT = 0, __reBusy = false;
                     const __reconnect = () => {
-                        if (__reBusy) return; __reBusy = true;
+                        if (__reBusy) return; __reBusy = true; window.__dbResets = (window.__dbResets || 0) + 1; window.__dbResetAt = Date.now();
                         disableNetwork(db).catch(() => { }).then(() => enableNetwork(db)).catch(() => { }).then(() => { setTimeout(() => { __reBusy = false; }, 3000); try { window.__wltKick && window.__wltKick(); } catch (e) { } });
                     };
                     const __back = (force) => { if (force || (__hiddenAt && Date.now() - __hiddenAt > 15000)) { clearTimeout(__reT); __reT = setTimeout(__reconnect, 300); } __hiddenAt = 0; };
@@ -23476,7 +23477,7 @@ window.__exNetTest = async function (force) {
     try {
         const app = /EXAMA_APP/i.test(navigator.userAgent || '');
         if ((!force && !app) || window.currentRole !== 'student' || !me() || !isFirebaseConfigured) return;
-        const dayKey = 'exama_nettest5_' + new Date().toISOString().slice(0, 10);
+        const dayKey = 'exama_nettest6_' + new Date().toISOString().slice(0, 10);
         if (!force) { try { if (localStorage.getItem(dayKey)) return; localStorage.setItem(dayKey, '1'); } catch (e) { } }
         const L = [], run = async (name, fn, ms) => {
             const t0 = Date.now(); let r;
@@ -23485,6 +23486,7 @@ window.__exNetTest = async function (force) {
             L.push(name + ': ' + (r.ok ? 'OK (' + s + ' s)' : r.err ? 'ERROR ' + String((r.err && (r.err.code || r.err.message)) || r.err).slice(0, 70) + ' (' + s + ' s)' : 'NO ANSWER after ' + (ms / 1000) + ' s'));
         };
         L.push('In app: ' + app + ' | online: ' + navigator.onLine);
+        L.push('App database saved-data cache: ' + (window.__dbPersist || 'unknown') + ' | network resets since start: ' + (window.__dbResets || 0) + (window.__dbResetAt ? ' (last ' + Math.round((Date.now() - window.__dbResetAt) / 1000) + ' s ago)' : ''));
         try { const e = await navigator.storage.estimate(); L.push('Storage used: ' + Math.round(e.usage / 1048576) + ' MB of ' + Math.round(e.quota / 1048576) + ' MB'); } catch (e) { L.push('Storage: unknown'); }
         // 2026-12-06 (ar): PICTURE TESTS. Every picture is loaded the way the page does it. OK = it showed, FAIL = error, NO ANSWER = nothing after 8 s.
         try {
@@ -23502,6 +23504,8 @@ window.__exNetTest = async function (force) {
             if (did) jobs.push(['drive host', reach('https://drive.google.com/thumbnail?id=' + did + '&sz=w64')], ['lh3 host', reach('https://lh3.googleusercontent.com/d/' + did + '=s64')]);
             const rs = await Promise.all(jobs.map(j => j[1]));
             jobs.forEach((j, i) => L.push(j[0] + ': ' + rs[i]));
+            const si = jobs.findIndex(j => j[0] === 'DP via Apps Script');
+            if (si >= 0 && /No item with the given ID/i.test(String(rs[si]))) L.push('=> DP: the Drive script cannot find this photo file (deleted, or made by the old script). Upload the photo again.');
             let rt = 'none'; try { rt = localStorage.getItem('exama_dp_route') || 'none'; } catch (e) { }
             L.push('Learned DP route: ' + rt);
         } catch (e) { L.push('Picture tests: could not run'); }
@@ -23509,16 +23513,28 @@ window.__exNetTest = async function (force) {
         await run('2 Database write', () => setDoc(wRef(), { netTest: Date.now() }, { merge: true }), 8000);
         await run('3 Coin transaction', () => fsRunTransaction(db, async t => { await t.get(wRef()); }), 10000);
         await run('4 Phone storage write', () => new Promise((ok, no) => { const q = indexedDB.open('exama_nettest', 1); q.onupgradeneeded = () => q.result.createObjectStore('a'); q.onerror = () => no(q.error); q.onsuccess = () => { const tx = q.result.transaction('a', 'readwrite'); tx.objectStore('a').put('x'.repeat(1024), 'k'); tx.oncomplete = () => ok(); tx.onerror = () => no(tx.error); }; }), 5000);
+        // 2026-12-10 (aw): the app database AFTER a network reset (the resume hook does the same). If 10 / 11 work but 1 / 2 failed, the app database was stuck and a reset frees it.
+        await run('10 App database: reset, then read', async () => { await disableNetwork(db); await enableNetwork(db); await getDocsFromServer(query(collection(db, COL('wallets'), me(), 'tx'), limit(1))); }, 12000);
+        await run('11 App database: write after reset', () => setDoc(wRef(), { netTest: Date.now() }, { merge: true }), 10000);
+        const n0 = L.length;
         for (const m of [['6 Mode default', {}], ['7 Mode auto-detect', { experimentalAutoDetectLongPolling: true }], ['8 Mode long poll', { experimentalForceLongPolling: true }], ['9 Mode long poll, no fetch', { experimentalForceLongPolling: true, useFetchStreams: false }]]) {
             let F2 = null, d2 = null;
             await run(m[0], async () => { const A2 = await import('https://www.gstatic.com/firebasejs/10.5.0/firebase-app.js'); F2 = await import('https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js'); const a2 = A2.initializeApp(firebaseConfig, 'nt' + Math.random().toString(36).slice(2)); d2 = F2.initializeFirestore(a2, Object.assign({}, m[1])); try { await F2.getDocsFromServer(F2.query(F2.collection(d2, COL('wallets')), F2.limit(1))); } catch (e) { if (e && e.code === 'permission-denied') return; throw e; } }, 9000);
             try { if (F2 && d2) await F2.terminate(d2); } catch (e) { }
         }
+                const ml = L.splice(n0);   // tests 6-9 worked on the last phone test (streaming reaches Google in every mode): one line is enough now
+        L.push('6-9 Spare database, 4 modes: ' + (ml.every(x => / OK \(/.test(x)) ? 'all OK' : ml.map(x => x.replace(/^\d+ Mode /, '')).join(' | ')));
+        {   // 12: a spare database set up like the app (forced long polling + saved-data cache); not logged in, permission-denied counts as reached
+            let F3 = null, d3 = null, pe = '';
+            await run('12 Spare like the app (long poll + cache)', async () => { const A3 = await import('https://www.gstatic.com/firebasejs/10.5.0/firebase-app.js'); F3 = await import('https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js'); const a3 = A3.initializeApp(firebaseConfig, 'nc' + Math.random().toString(36).slice(2)); d3 = F3.initializeFirestore(a3, { experimentalForceLongPolling: true }); try { await F3.enableIndexedDbPersistence(d3); } catch (e) { pe = ' [cache ' + ((e && e.code) || e) + ']'; } try { await F3.getDocsFromServer(F3.query(F3.collection(d3, COL('wallets')), F3.limit(1))); } catch (e) { if (e && e.code === 'permission-denied') return; throw e; } }, 12000);
+            if (pe) L[L.length - 1] += pe;
+            try { if (F3 && d3) { await F3.terminate(d3); await F3.clearIndexedDbPersistence(d3); } } catch (e) { }
+        }
         await run('5 Google reachable', () => fetch('https://firestore.googleapis.com/', { mode: 'no-cors', cache: 'no-store' }), 6000);
         L.push('students list: live ' + !!window.__stuGot + ', rest ' + !!window.__stuRestUsed + ', count ' + ((window.studentsDB || []).length) + ', with DP ' + ((window.studentsDB || []).filter(x => x && x.dpUrl).length));
         const txt = L.join('\n'); try { localStorage.setItem('exama_nettest_last', txt); } catch (e) { }
         const o = document.createElement('div'); o.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:20px';
-        o.innerHTML = '<div style="background:#fff;border-radius:18px;padding:18px;max-width:420px;width:100%;font-family:system-ui,sans-serif"><b style="font-size:15px;color:#0f172a">Connection check</b><pre style="white-space:pre-wrap;font-size:12px;color:#334155;margin:10px 0 14px;font-family:inherit"></pre><button type="button" style="width:100%;border:0;border-radius:12px;padding:12px;background:#4f46e5;color:#fff;font-weight:800">OK</button></div>';
+        o.innerHTML = '<div style="background:#fff;border-radius:18px;padding:18px;max-width:420px;width:100%;max-height:94vh;display:flex;flex-direction:column;font-family:system-ui,sans-serif"><b style="font-size:15px;color:#0f172a">Connection check</b><pre style="white-space:pre-wrap;font-size:11.5px;color:#334155;margin:10px 0 14px;font-family:inherit;overflow:auto;flex:1 1 auto;min-height:0"></pre><button type="button" style="width:100%;border:0;border-radius:12px;padding:12px;background:#4f46e5;color:#fff;font-weight:800">OK</button></div>';
         o.querySelector('pre').textContent = txt; o.querySelector('button').onclick = () => o.remove(); document.body.appendChild(o);
     } catch (e) { console.warn('net check', e); }
 };
