@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-11 (ba): WALLET PUSH IN THE APP, DIAGNOSTICS ONLY. The owner reports: fine / bonus coin notifications do not come when the coin change is made INSIDE the app (they come when it is made on the website). wPush already shows them through the app (median push.show, change ap); the open question is what the app answers. Now: wPush saves what it did in localStorage exama_wpush_last (app notification + the app's answer / app notification ERROR / remote push), the Connection check shows EXAMA_NATIVE and that line, and test 13 asks the app to show a test notification (OK = the app said ok; then look at the phone for a notification titled 'Connection check'). No change to when or how coin pushes are sent. Key exama_nettest10_.
 Change 2026-12-11 (az): IN THE APP, ALL DATABASE WRITES GO AS SINGLE REQUESTS. Cause found by the Connection check (aw, ax): inside the Android app the database WRITE stream never answers (app database and every spare mode, logged in or not), while reads and transactions work, and Chrome on the same phone and network saves fine; nothing in the Flutter code touches requests. So in the app (user agent EXAMA_APP) setDoc / updateDoc / addDoc / deleteDoc / writeBatch are now sent as write-only transactions (functions at the top of this script, raw ones are __rawSetDoc etc., window.__fsw for the places that import the functions themselves: profile photo and cover photo save, Telegram admin save / delete). If a transaction fails ONLY because there is no network, the normal queued write is used (kept and sent later). Browser unchanged. Switch off: localStorage exama_wtx = 'off'. The check: tests 2 and 11 still test the DIRECT write on purpose, new test 2b = the new way (must say OK), box shows the saving mode. NOT tested on a phone.
 Change 2026-12-11 (ax): CONNECTION CHECK, WRITE TESTS. Phone result of (aw): saved-data cache on, network resets 0 (the resume hook is NOT the cause), app database READ now OK but slow (5.2 s; the spare long-poll database needs 1.8 s), app database WRITE still no answer in 8 s and ALSO after a network reset (test 11), transaction OK, spare database like the app OK. So the app's WRITE stream is the broken part. New: test 1b = are old writes stuck in the app database queue (waitForPendingWrites, 4 s); every spare database mode (6-9) now also tries a WRITE (not logged in, so the server answers permission-denied = reached; if a mode hangs, that mode cannot write on this phone). Shows again today (key exama_nettest7_).
 Change 2026-12-10 (aw): CONNECTION CHECK, SHARPER (website only, temporary diagnostics, no change to how the app saves). Phone result of the check: (1) DP: all Google routes fail AND the Drive script answers 'No item with the given ID could be found', while both Google hosts answer = the picture FILE is gone (or belongs to the old script), it is not a network problem: upload the photo again. (2) Database: read = unavailable, write = no answer, transaction OK, BUT the 4 spare-database tests (6-9, no login) all reached Google, so streaming itself works on this phone; only the APP's own database object is stuck. The check now shows: whether the saved-data cache (enableIndexedDbPersistence) started (window.__dbPersist), how often the app reset its network (window.__dbResets, the resume hook of 2026-12-01), test 10 = read and test 11 = write on the app database AFTER a network reset (disableNetwork / enableNetwork), test 12 = a spare database set up like the app (long polling + saved-data cache). Tests 6-9 are folded into one line, the box scrolls on small screens, and a plain DP verdict line is added. Shows again today (key exama_nettest6_).
@@ -23236,16 +23237,17 @@ const myRuns = async () => { if (_runs && Date.now() - _runsAt < 20000) return _
 // One coin entry, exactly once (entry id = key, checked inside a transaction). Balance never goes below 0.
 const PQ = [];   // coin changes waiting to be announced as ONE push (Notice Board sound, 'exam' channel)
 const COIN_PUSH_ALWAYS = true;   // true = every coin change also sends a real push (even while the app is open). false = while the app is open only the in-app message shows.
+const __wpRec = (p, r) => { try { localStorage.setItem('exama_wpush_last', new Date().toISOString().slice(0, 19).replace('T', ' ') + ' UTC | ' + p + ' | ' + String(r && typeof r === 'object' ? JSON.stringify(r) : r).slice(0, 90)); } catch (e) { } };   // 2026-12-11 (ba): the connection check shows what the last wallet push did
 const wPush = (t, m, to, d) => {
     // 2026-12-05: inside the app the notification is shown on this phone directly (a push sent from the phone to the same phone did not show while the app was open). The browser keeps the normal push.
     try {
         if (window.EXAMA_NATIVE && window.flutter_inappwebview && Array.isArray(to) && to.length === 1 && String(to[0]) === me()) {
-            Promise.resolve(window.flutter_inappwebview.callHandler('median', 'push.show', { title: t, body: m })).then(r => { if (!(r && r.ok === true)) sendRemote(); }, () => sendRemote());
+            Promise.resolve(window.flutter_inappwebview.callHandler('median', 'push.show', { title: t, body: m })).then(r => { __wpRec('app notification', r); if (!(r && r.ok === true)) sendRemote(); }, e => { __wpRec('app notification ERROR', String((e && e.message) || e)); sendRemote(); });
             return;
         }
     } catch (e) { }
     sendRemote();
-    function sendRemote() { try { const f = window.sendOneSignalPush || (typeof sendOneSignalPush === 'function' ? sendOneSignalPush : null); if (f) f(t, m, null, { category: 'exam', ttl: 21600, data: Object.assign({ noNav: 1, coin: 1 }, d || {}) }, to); } catch (e) { } }
+    function sendRemote() { __wpRec('remote push', 'sent'); try { const f = window.sendOneSignalPush || (typeof sendOneSignalPush === 'function' ? sendOneSignalPush : null); if (f) f(t, m, null, { category: 'exam', ttl: 21600, data: Object.assign({ noNav: 1, coin: 1 }, d || {}) }, to); } catch (e) { } }
 };
 const sg = n => (n > 0 ? '+' : n < 0 ? '\u2212' : '') + Math.abs(n);
 const dLab = s => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || ''); return m ? new Date(+m[3], +m[2] - 1, +m[1]).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : ''; };
@@ -23528,7 +23530,7 @@ window.__exNetTest = async function (force) {
     try {
         const app = /EXAMA_APP/i.test(navigator.userAgent || '');
         if ((!force && !app) || window.currentRole !== 'student' || !me() || !isFirebaseConfigured) return;
-        const dayKey = 'exama_nettest9_' + new Date().toISOString().slice(0, 10);
+        const dayKey = 'exama_nettest10_' + new Date().toISOString().slice(0, 10);
         if (!force) { try { if (localStorage.getItem(dayKey)) return; localStorage.setItem(dayKey, '1'); } catch (e) { } }
         const L = [], run = async (name, fn, ms) => {
             const t0 = Date.now(); let r;
@@ -23537,6 +23539,7 @@ window.__exNetTest = async function (force) {
             L.push(name + ': ' + (r.ok ? 'OK (' + s + ' s)' : r.err ? 'ERROR ' + String((r.err && (r.err.code || r.err.message)) || r.err).slice(0, 70) + ' (' + s + ' s)' : 'NO ANSWER after ' + (ms / 1000) + ' s'));
         };
         L.push('In app: ' + app + ' | online: ' + navigator.onLine + ' | app saves as: ' + (localStorage.getItem('exama_wtx') === 'off' ? 'direct (switched off)' : 'single requests'));
+        L.push('EXAMA_NATIVE: ' + !!window.EXAMA_NATIVE + ' | last wallet push: ' + (function () { try { return localStorage.getItem('exama_wpush_last') || 'none yet'; } catch (e) { return 'unknown'; } })());
         L.push('App database saved-data cache: ' + (window.__dbPersist || 'unknown') + ' | network resets since start: ' + (window.__dbResets || 0) + (window.__dbResetAt ? ' (last ' + Math.round((Date.now() - window.__dbResetAt) / 1000) + ' s ago)' : ''));
         try { const e = await navigator.storage.estimate(); L.push('Storage used: ' + Math.round(e.usage / 1048576) + ' MB of ' + Math.round(e.quota / 1048576) + ' MB'); } catch (e) { L.push('Storage: unknown'); }
         // 2026-12-06 (ar): PICTURE TESTS. Every picture is loaded the way the page does it. OK = it showed, FAIL = error, NO ANSWER = nothing after 8 s.
@@ -23564,6 +23567,7 @@ window.__exNetTest = async function (force) {
         await run('1b Old writes stuck in the app database?', async () => { const FSP = await import('https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js'); await FSP.waitForPendingWrites(db); }, 4000);
         await run('2 Database write (direct stream)', () => __rawSetDoc(wRef(), { netTest: Date.now() }, { merge: true }), 8000);
         await run('2b Save the app way (single request)', () => setDoc(wRef(), { netTest: Date.now() }, { merge: true }), 20000);
+        await run('13 Wallet notification on this phone (look for it)', async () => { if (!(window.flutter_inappwebview && window.flutter_inappwebview.callHandler)) throw new Error('no app bridge'); const r = await window.flutter_inappwebview.callHandler('median', 'push.show', { title: 'Connection check', body: 'Test wallet notification' }); if (!(r && r.ok === true)) throw new Error('app said ' + JSON.stringify(r)); }, 8000);
         await run('3 Coin transaction', () => fsRunTransaction(db, async t => { await t.get(wRef()); }), 10000);
         await run('4 Phone storage write', () => new Promise((ok, no) => { const q = indexedDB.open('exama_nettest', 1); q.onupgradeneeded = () => q.result.createObjectStore('a'); q.onerror = () => no(q.error); q.onsuccess = () => { const tx = q.result.transaction('a', 'readwrite'); tx.objectStore('a').put('x'.repeat(1024), 'k'); tx.oncomplete = () => ok(); tx.onerror = () => no(tx.error); }; }), 5000);
         // 2026-12-10 (aw): the app database AFTER a network reset (the resume hook does the same). If 10 / 11 work but 1 / 2 failed, the app database was stuck and a reset frees it.
