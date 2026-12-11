@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-11 (az): IN THE APP, ALL DATABASE WRITES GO AS SINGLE REQUESTS. Cause found by the Connection check (aw, ax): inside the Android app the database WRITE stream never answers (app database and every spare mode, logged in or not), while reads and transactions work, and Chrome on the same phone and network saves fine; nothing in the Flutter code touches requests. So in the app (user agent EXAMA_APP) setDoc / updateDoc / addDoc / deleteDoc / writeBatch are now sent as write-only transactions (functions at the top of this script, raw ones are __rawSetDoc etc., window.__fsw for the places that import the functions themselves: profile photo and cover photo save, Telegram admin save / delete). If a transaction fails ONLY because there is no network, the normal queued write is used (kept and sent later). Browser unchanged. Switch off: localStorage exama_wtx = 'off'. The check: tests 2 and 11 still test the DIRECT write on purpose, new test 2b = the new way (must say OK), box shows the saving mode. NOT tested on a phone.
 Change 2026-12-11 (ax): CONNECTION CHECK, WRITE TESTS. Phone result of (aw): saved-data cache on, network resets 0 (the resume hook is NOT the cause), app database READ now OK but slow (5.2 s; the spare long-poll database needs 1.8 s), app database WRITE still no answer in 8 s and ALSO after a network reset (test 11), transaction OK, spare database like the app OK. So the app's WRITE stream is the broken part. New: test 1b = are old writes stuck in the app database queue (waitForPendingWrites, 4 s); every spare database mode (6-9) now also tries a WRITE (not logged in, so the server answers permission-denied = reached; if a mode hangs, that mode cannot write on this phone). Shows again today (key exama_nettest7_).
 Change 2026-12-10 (aw): CONNECTION CHECK, SHARPER (website only, temporary diagnostics, no change to how the app saves). Phone result of the check: (1) DP: all Google routes fail AND the Drive script answers 'No item with the given ID could be found', while both Google hosts answer = the picture FILE is gone (or belongs to the old script), it is not a network problem: upload the photo again. (2) Database: read = unavailable, write = no answer, transaction OK, BUT the 4 spare-database tests (6-9, no login) all reached Google, so streaming itself works on this phone; only the APP's own database object is stuck. The check now shows: whether the saved-data cache (enableIndexedDbPersistence) started (window.__dbPersist), how often the app reset its network (window.__dbResets, the resume hook of 2026-12-01), test 10 = read and test 11 = write on the app database AFTER a network reset (disableNetwork / enableNetwork), test 12 = a spare database set up like the app (long polling + saved-data cache). Tests 6-9 are folded into one line, the box scrolls on small screens, and a plain DP verdict line is added. Shows again today (key exama_nettest6_).
 Change 2026-12-10 (av): WATCH-ONLY HEART RATE + IMPORT WATCH WORKOUT. (1) Heart-rate lines on the run card now show ONLY for people whose watch has sent heart-rate readings (a flag rt_hrseen_<mobile>, set when the Health card or the run card finds readings); everyone else sees nothing at all (no 'connect' message, no 'no readings' message). (2) New button on the Health card, shown only to those people: IMPORT WATCH WORKOUT. It looks at the last 2 days of Health Connect data (distance + heart rate), finds workouts of 10+ min, 1+ km, jogging speed or faster, with watch heart rate inside, skips ones already in the run list, and imports the chosen one as a normal run (source 'watch', no GPS route) and opens its run card with the heart rate. People who connected before this version see ALLOW WORKOUT IMPORT first (Distance permission). Read on the phone only.
@@ -10935,10 +10936,59 @@ setInterval(() => { attach(); tiles(); }, 1500);
 
 
             import { initializeApp } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-app.js";
-            import { getFirestore, initializeFirestore, collection, addDoc, getDocs, getDocsFromServer, doc, setDoc, updateDoc, onSnapshot, deleteDoc, query, where, orderBy, arrayUnion, enableIndexedDbPersistence, limit, getDoc, writeBatch, runTransaction as fsRunTransaction, startAfter, enableNetwork, disableNetwork } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
+            import { getFirestore, initializeFirestore, collection, addDoc as __rawAddDoc, getDocs, getDocsFromServer, doc, setDoc as __rawSetDoc, updateDoc as __rawUpdateDoc, onSnapshot, deleteDoc as __rawDeleteDoc, query, where, orderBy, arrayUnion, enableIndexedDbPersistence, limit, getDoc, writeBatch as __rawWriteBatch, runTransaction as fsRunTransaction, startAfter, enableNetwork, disableNetwork } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
             // 🔥 NEW AUTH IMPORTS
             import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, updatePassword, reauthenticateWithCredential, EmailAuthProvider, RecaptchaVerifier, signInWithPhoneNumber } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-auth.js";
             import { getDatabase, ref, set, get, push, update, remove, onValue, off, onDisconnect, query as rtdbQuery, orderByChild, limitToLast, startAt, equalTo, endBefore, serverTimestamp as rtdbServerTimestamp, child, runTransaction } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-database.js";
+
+            // ==========================================================================
+            // 2026-12-11 (az) APP WRITES AS SINGLE REQUESTS. In the Android app the database WRITE stream never gets an answer (phone test: app database and every
+            // spare mode hang, while reads and transactions work, and Chrome on the same phone and network saves fine). So INSIDE THE APP every setDoc / updateDoc /
+            // addDoc / deleteDoc / writeBatch is sent as a write-only transaction (one request, the kind that works). If that fails only because the phone has no
+            // network, the normal queued write is used instead (it is kept and sent later). The browser is unchanged. Switch off: localStorage exama_wtx = 'off'.
+            // The raw functions are __rawSetDoc etc.; the check tests use them on purpose.
+            // ==========================================================================
+            const __wtxOn = () => { try { return /EXAMA_APP/i.test(navigator.userAgent || '') && localStorage.getItem('exama_wtx') !== 'off'; } catch (e) { return false; } };
+            const __wtxNet = e => /unavailable|deadline-exceeded|cancelled|network|offline/i.test(String((e && e.code) || '')) || /offline|network|unavailable|failed to fetch/i.test(String((e && e.message) || ''));
+            const __wtx = fn => fsRunTransaction(db, async t => { fn(t); });
+            const setDoc = (ref, data, opts) => {
+                if (!__wtxOn()) return __rawSetDoc(ref, data, opts);
+                return __wtx(t => (opts === undefined ? t.set(ref, data) : t.set(ref, data, opts))).catch(e => { if (__wtxNet(e)) return __rawSetDoc(ref, data, opts); throw e; });
+            };
+            const updateDoc = (ref, ...rest) => {
+                if (!__wtxOn()) return __rawUpdateDoc(ref, ...rest);
+                return __wtx(t => t.update(ref, ...rest)).catch(e => { if (__wtxNet(e)) return __rawUpdateDoc(ref, ...rest); throw e; });
+            };
+            const deleteDoc = ref => {
+                if (!__wtxOn()) return __rawDeleteDoc(ref);
+                return __wtx(t => t.delete(ref)).catch(e => { if (__wtxNet(e)) return __rawDeleteDoc(ref); throw e; });
+            };
+            const addDoc = async (cref, data) => {
+                if (!__wtxOn()) return __rawAddDoc(cref, data);
+                const r = doc(cref);   // the id is made here, so a retry through the queued write writes the SAME document
+                try { await __wtx(t => t.set(r, data)); } catch (e) { if (!__wtxNet(e)) throw e; await __rawSetDoc(r, data); }
+                return r;
+            };
+            const writeBatch = d => {
+                if (!__wtxOn()) return __rawWriteBatch(d);
+                const ops = [], b = {
+                    set(r, data, o) { ops.push(['set', r, data, o]); return b; },
+                    update(r, ...a) { ops.push(['update', r].concat(a)); return b; },
+                    delete(r) { ops.push(['delete', r]); return b; },
+                    commit() {
+                        if (!ops.length) return Promise.resolve();
+                        return fsRunTransaction(d, async t => { ops.forEach(o => { if (o[0] === 'set') { if (o[3] === undefined) t.set(o[1], o[2]); else t.set(o[1], o[2], o[3]); } else if (o[0] === 'update') t.update(...o.slice(1)); else t.delete(o[1]); }); })
+                            .catch(e => {
+                                if (!__wtxNet(e)) throw e;
+                                const rb = __rawWriteBatch(d);
+                                ops.forEach(o => { if (o[0] === 'set') { if (o[3] === undefined) rb.set(o[1], o[2]); else rb.set(o[1], o[2], o[3]); } else if (o[0] === 'update') rb.update(...o.slice(1)); else rb.delete(o[1]); });
+                                return rb.commit();
+                            });
+                    }
+                };
+                return b;
+            };
+            window.__fsw = { setDoc, updateDoc, addDoc, deleteDoc, writeBatch };   // for the places that import the database functions by themselves
 
     // ==========================================================================
     // ONESIGNAL ⇄ STUDENT LINK  (works on Median free plan — no JS bridge needed)
@@ -11609,7 +11659,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
                     const fileUrl = await window.uploadFileToDrive(file, 'dp', false, { skipCompress: dpReady });
 
                     // 2. Update Firestore database
-                    const { doc, updateDoc } = await import("https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js");
+                    const { doc } = await import("https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js"); const updateDoc = (window.__fsw && window.__fsw.updateDoc) || (await import("https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js")).updateDoc;
                     await updateDoc(doc(db, window.getCollectionName("students"), window.loggedInMobile), {
                         dpUrl: fileUrl
                     });
@@ -23478,7 +23528,7 @@ window.__exNetTest = async function (force) {
     try {
         const app = /EXAMA_APP/i.test(navigator.userAgent || '');
         if ((!force && !app) || window.currentRole !== 'student' || !me() || !isFirebaseConfigured) return;
-        const dayKey = 'exama_nettest7_' + new Date().toISOString().slice(0, 10);
+        const dayKey = 'exama_nettest9_' + new Date().toISOString().slice(0, 10);
         if (!force) { try { if (localStorage.getItem(dayKey)) return; localStorage.setItem(dayKey, '1'); } catch (e) { } }
         const L = [], run = async (name, fn, ms) => {
             const t0 = Date.now(); let r;
@@ -23486,7 +23536,7 @@ window.__exNetTest = async function (force) {
             const s = ((Date.now() - t0) / 1000).toFixed(1);
             L.push(name + ': ' + (r.ok ? 'OK (' + s + ' s)' : r.err ? 'ERROR ' + String((r.err && (r.err.code || r.err.message)) || r.err).slice(0, 70) + ' (' + s + ' s)' : 'NO ANSWER after ' + (ms / 1000) + ' s'));
         };
-        L.push('In app: ' + app + ' | online: ' + navigator.onLine);
+        L.push('In app: ' + app + ' | online: ' + navigator.onLine + ' | app saves as: ' + (localStorage.getItem('exama_wtx') === 'off' ? 'direct (switched off)' : 'single requests'));
         L.push('App database saved-data cache: ' + (window.__dbPersist || 'unknown') + ' | network resets since start: ' + (window.__dbResets || 0) + (window.__dbResetAt ? ' (last ' + Math.round((Date.now() - window.__dbResetAt) / 1000) + ' s ago)' : ''));
         try { const e = await navigator.storage.estimate(); L.push('Storage used: ' + Math.round(e.usage / 1048576) + ' MB of ' + Math.round(e.quota / 1048576) + ' MB'); } catch (e) { L.push('Storage: unknown'); }
         // 2026-12-06 (ar): PICTURE TESTS. Every picture is loaded the way the page does it. OK = it showed, FAIL = error, NO ANSWER = nothing after 8 s.
@@ -23512,12 +23562,13 @@ window.__exNetTest = async function (force) {
         } catch (e) { L.push('Picture tests: could not run'); }
         await run('1 Database read', () => getDocsFromServer(query(collection(db, COL('wallets'), me(), 'tx'), limit(1))), 8000);
         await run('1b Old writes stuck in the app database?', async () => { const FSP = await import('https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js'); await FSP.waitForPendingWrites(db); }, 4000);
-        await run('2 Database write', () => setDoc(wRef(), { netTest: Date.now() }, { merge: true }), 8000);
+        await run('2 Database write (direct stream)', () => __rawSetDoc(wRef(), { netTest: Date.now() }, { merge: true }), 8000);
+        await run('2b Save the app way (single request)', () => setDoc(wRef(), { netTest: Date.now() }, { merge: true }), 20000);
         await run('3 Coin transaction', () => fsRunTransaction(db, async t => { await t.get(wRef()); }), 10000);
         await run('4 Phone storage write', () => new Promise((ok, no) => { const q = indexedDB.open('exama_nettest', 1); q.onupgradeneeded = () => q.result.createObjectStore('a'); q.onerror = () => no(q.error); q.onsuccess = () => { const tx = q.result.transaction('a', 'readwrite'); tx.objectStore('a').put('x'.repeat(1024), 'k'); tx.oncomplete = () => ok(); tx.onerror = () => no(tx.error); }; }), 5000);
         // 2026-12-10 (aw): the app database AFTER a network reset (the resume hook does the same). If 10 / 11 work but 1 / 2 failed, the app database was stuck and a reset frees it.
         await run('10 App database: reset, then read', async () => { await disableNetwork(db); await enableNetwork(db); await getDocsFromServer(query(collection(db, COL('wallets'), me(), 'tx'), limit(1))); }, 12000);
-        await run('11 App database: write after reset', () => setDoc(wRef(), { netTest: Date.now() }, { merge: true }), 10000);
+        await run('11 App database: direct write after reset', () => __rawSetDoc(wRef(), { netTest: Date.now() }, { merge: true }), 10000);
         const n0 = L.length;
         for (const m of [['6 Mode default', {}], ['7 Mode auto-detect', { experimentalAutoDetectLongPolling: true }], ['8 Mode long poll', { experimentalForceLongPolling: true }], ['9 Mode long poll, no fetch', { experimentalForceLongPolling: true, useFetchStreams: false }]]) {
             let F2 = null, d2 = null;
@@ -25974,7 +26025,7 @@ function mpDrawTab(tab, body) {
                     try { f = await window.prepareProfileImage(f, 'cover'); ready = true; } catch (e) { console.warn('Cover compress failed, uploading original', e); }
                     const __oldCover = ((window.studentsDB || []).find(x => x.mobile === window.loggedInMobile) || {}).coverUrl || '';
                     const url = await window.uploadFileToDrive(f, 'cover', false, { skipCompress: ready });   // 'cover' = student cover photo folder
-                    const { doc, updateDoc } = await import("https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js");
+                    const { doc } = await import("https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js"); const updateDoc = (window.__fsw && window.__fsw.updateDoc) || (await import("https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js")).updateDoc;
                     await updateDoc(doc(db, window.getCollectionName("students"), window.loggedInMobile), { coverUrl: url });
                     const st = window.studentsDB.find(x => x.mobile === window.loggedInMobile); if (st) st.coverUrl = url;
                     if (__oldCover && __oldCover !== url && window.deleteDriveFile) window.deleteDriveFile(__oldCover);   // old cover is no longer needed on Drive
@@ -53371,8 +53422,8 @@ function admApply() {   /* filter chips + search: show / hide cards without draw
   const e = $('ta-none'); if (e) e.style.display = n || !ADM.L.length ? 'none' : '';
 }
 const admCleanHtml = L => '<div class="ta-blk"><h5>Words removed from lecture titles</h5><p>Applies to every student. Tap × to stop removing a word.</p><div class="ta-wd">' + L.map((r, i) => `<span class="ta-w">${esc(r.t)}${r.m === 'cut' ? ' <em>and everything after</em>' : r.m === 'val' ? ' <em>and its value</em>' : ''}<button data-w="${i}" aria-label="Stop removing ${esc(r.t)}">×</button></span>`).join('') + '<button id="tg-a-word" class="ta-addw"><i class="fa-solid fa-plus"></i> Add word</button></div></div>';
-async function admSave(id, data) { const { F, db, name } = await fsx(); await F.setDoc(F.doc(db, name, id), data, { merge: true }); }
-async function admDel(id) { const { F, db, name } = await fsx(); await F.deleteDoc(F.doc(db, name, id)); }
+async function admSave(id, data) { const { F, db, name } = await fsx(); await (window.__fsw || F).setDoc(F.doc(db, name, id), data, { merge: true }); }
+async function admDel(id) { const { F, db, name } = await fsx(); await (window.__fsw || F).deleteDoc(F.doc(db, name, id)); }
 const admErr = e => W.showCustomAlert('Could not save', String((e && e.message) || e).slice(0, 160) + ' (Check that your Firestore rules allow admins to write tg_channels.)', 'error');
 const needLogin = () => (!T.client || !hasSess()) && (W.showCustomAlert('Log in first', 'Log in with Telegram first (go back to the channel screen and tap the login button), then add channels.', 'info'), true);
 const admName = t => ask({ title: 'Channel name', text: 'Students will see this name. You can change it later.', value: String(t || '').slice(0, 40), max: 40, ok: 'Add' });
