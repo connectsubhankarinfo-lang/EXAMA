@@ -25,6 +25,7 @@ Change 2026-12-09 (at): THE DRIVE SCRIPT HAS A NEW ADDRESS. window.EXAMA_DRIVE_A
 Change 2026-12-07 (as): PICTURES STILL NOT SHOWING, NOW WITH THE PHONE'S OWN TEST. Connection check on the phone: ui-avatars OK, github OK, but my DP link (drive.google.com/thumbnail?id=...&sz=w1200) FAILS on ALL 4 Google routes (lh3, thumbnail, usercontent, uc view, and a fetch of lh3) after 3-4 s, while the students list is fine (count 3, with DP 3). So Google's picture hosts do not deliver these files to this phone (file not public any more, or those hosts blocked on that network). The Drive Apps Script already has doGet ?action=image&id=... (returns {success, base64, mimeType}, used for question images), which reads the file as its owner and goes over script.google.com, the same path the uploads use. Now: (1) script dp-drive-fallback has a new route 4 = that Apps Script, tried second (after lh3) for small / round pictures, and FIRST once it has worked on this phone (localStorage exama_dp_route = 4); window.__driveViaScript(id) gives the Blob (max 2 at a time, one request per file) and window.__dpSwapId(id, blobUrl) puts the local copy into every picture of that file that is not showing yet. (2) imgCache.fetchBlob ends with the same Apps Script route (and skips the Google routes when route 4 is learned), so profile photos and covers are saved on the phone after the first time and then show instantly and offline; pump() swaps the pictures on screen as soon as the copy is saved. (3) The connection check (next daily run) also shows 'DP via Apps Script' and whether the two Google hosts ANSWER at all (no-cors) so a network block can be told from a file that is not public.
 Change 2026-12-06 (ar): PICTURES (DP) NOT SHOWING FOR ANYBODY, although the students list is loaded (connection check: live true, rest true, count 3). So the pictures themselves fail to load in the app. (1) Script dp-drive-fallback now keeps a chain: a Google Drive / Google image link that fails (error, or no answer for 12 s on a small / round picture) is retried through the other public routes of the same file, one by one, without a referrer: lh3 image host (=s400), drive thumbnail, drive.usercontent, uc?export=view. The route that works is remembered on the phone (localStorage exama_dp_route) and tried first next time. The page's own onerror (remove / default picture) runs only when ALL routes failed; a round picture with nothing left shows a plain person placeholder instead of an empty grey circle. (2) A ui-avatars.com letter picture that cannot be loaded is redrawn locally as the same letters (SVG, no network); name=Exama (the placeholder the bottom bar checks for) is left alone. (3) imgCache.fetchBlob: a hung request is aborted after 12 s so it no longer holds one of the 3 download slots forever. (4) The connection check shows again once (key exama_nettest5_) and now also tests the pictures: the saved DP link (id shortened), the 4 routes, ui-avatars, github, a fetch of the DP bytes, and how many students have a DP. Send a screenshot of it.
 Change 2026-12-06 (aq): NO DP / NO STUDENTS AFTER LOGIN, REAL CAUSE. The live students listener set window.__stuGot = true for ANY snapshot, also the EMPTY one the offline cache delivers after ~10 s when the live connection fails in the app, so the REST fallback from (an) stopped for good and studentsDB stayed empty (no DP for anybody; the name still showed from localStorage). Now: (1) the listener uses includeMetadataChanges and sets __stuGot only for a snapshot that came from the SERVER; an empty / older cache snapshot is ignored and never replaces a list read by REST; (2) __stuRest first runs after 3 s, retries every 8 s until it works once, then every 60 s until the live list works, asks for a fresh login token after a failure, and does not redraw when nothing changed; (3) script dp-drive-fallback: an <img> with a Google Drive link that fails to load is retried once through lh3.googleusercontent.com/d/<id>=s400.
+Change 2026-12-11 (aq): RUN CRASH RECOVERY: while a run is going (running or paused) the tracker copies it to this phone (localStorage exama_run_live) every ~4 s, on every GPS fix, on every pause / resume and when the page is hidden or closed. If the phone switches off, the battery dies, the app is swiped away or the page reloads, the next time the same student opens the app the unfinished run is saved by itself (function rtRecoverRun, uses the normal stopRunTracker save, so the offline queue exama_fl_pending still protects it) with the time and distance up to the last copy, the run is marked recovered:true and a message tells the student. Runs shorter than 10 m / 30 s are dropped like normal runs. Also this day: Telegram player gap above Download / Mark Completed (.tg-acts padding), Fitness Monitor header no longer collapses on scroll (rm-collapse-js removed), Runners card border = 15% opacity.
 Change 2026-12-05 (ap): COIN NOTIFICATION IN THE APP: wPush now calls median 'push.show' (new, median_bridge.dart) so the phone shows the wallet notification itself (PushRenderer, category wallet, amount hidden on the lock screen); if that call fails or the app is old, it falls back to the old remote push. The browser is unchanged.
 Change 2026-12-05 (ao): the grey / black / white theme for Budget Manager, Budget Room and Track Budget was tried and REMOVED again at the owner's request (the original green theme is back, nothing else changed).
 Change 2026-12-05 (ao): STUDY COINS AFTER THE SESSION ENDS: liveTick (step 2) used to pay +5 (and +2 extra) the moment the running session reached 4 h. Now it waits until the session has ended (status COMPLETED, or the session window is over: sesEndMs); the requirement (4 h studied) is unchanged. The yesterday check in evaluate() is unchanged.
@@ -5532,32 +5533,9 @@ html:not(.dm) #rm-feed :is(.sd-hdr,.tp2-hero,.gd-hero,.as-hero,.apt-hero,.apb-he
 #fitness-view .rm-head #rm-tabs .rm-tt b{font-size:12px;letter-spacing:.03em}
 #fitness-view .rm-head #rm-tabs{position:relative;z-index:2;transition:opacity .22s ease,margin .32s cubic-bezier(.22,.8,.3,1),flex-basis .32s cubic-bezier(.22,.8,.3,1),height .32s ease,min-height .32s ease,padding .32s ease}
 @media (prefers-reduced-motion:reduce){#fitness-view .rm-head #rm-tabs,#fitness-view .rm-head .rm-name{transition:none}}
-#fitness-view .rm-head.rm-min #rm-tabs{height:0;min-height:0;margin-top:0;margin-bottom:0;padding-top:0;padding-bottom:0;border-width:0;opacity:0;overflow:hidden;pointer-events:none}
+
 </style>
-<script id="rm-collapse-js">
-(function (start) {
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
-})(function () {
-  var v = document.getElementById('fitness-view'); if (!v) return;
-  var head = v.querySelector('.rm-head'); if (!head) return;
-  function pane(el) { return el && el.parentNode === v && el !== head; }
-  function set(min) {
-    if (head.classList.contains('rm-min') === min) return;
-    var bk = head.querySelector('button'); if (bk && bk.offsetHeight) head.style.setProperty('--rm-bk', bk.offsetHeight + 'px');
-    head.classList.toggle('rm-min', min);
-  }
-  v.addEventListener('scroll', function (e) {
-    var p = e.target; if (!pane(p)) return;
-    if (p.scrollTop < 8) set(false);
-    else if (p.scrollTop > 60 && p.scrollHeight - p.clientHeight > 140) set(true);   /* short pages stay open, so it never flickers */
-  }, true);
-  /* another tab or screen: follow that page's own scroll position */
-  new MutationObserver(function () {
-    var min = [].some.call(v.children, function (p) { return pane(p) && p.offsetParent !== null && p.scrollTop > 60; });
-    set(min);
-  }).observe(v, { attributes: true, attributeFilter: ['class'] });
-});
-</script>
+
 <style id="feed-track">/* feed: a run without a photo shows its track as a map-style picture */
 .mpf-media.np{background:linear-gradient(28deg,transparent 47%,rgba(255,255,255,.09) 47.5% 49%,transparent 49.5%),linear-gradient(112deg,transparent 63%,rgba(255,255,255,.07) 63.5% 65%,transparent 65.5%),repeating-linear-gradient(0deg,rgba(255,255,255,.05) 0 1px,transparent 1px 34px),repeating-linear-gradient(90deg,rgba(255,255,255,.05) 0 1px,transparent 1px 34px),radial-gradient(90% 70% at 50% 40%,#25324a,#111827)!important}
 .mpf-media.np .mpf-dots{display:none}
@@ -5569,7 +5547,7 @@ html body #fitness-view #rm-feed .mpf-media :is(img,video){filter:none!important
 #fitness-view #rm-feed .mpf-card{border-color:rgba(255,158,200,.45);box-shadow:0 0 0 1px rgba(255,158,200,.18),0 14px 32px -14px rgba(255,158,200,.85)}
 </style>
 <style id="feed-card-edge">/* Runners cards: white border, no shadow (the tab is colour-inverted, so black here shows white) */
-#fitness-view #rm-feed .mpf-card{border:1px solid rgba(0,0,0,.85);box-shadow:none}
+#fitness-view #rm-feed .mpf-card{border:1px solid rgba(0,0,0,.15);box-shadow:none}
 /* the track must show even if the drawing animation never starts */
 .mpf-media .mpf-line{stroke-dasharray:none!important;stroke-dashoffset:0!important}
 </style>
@@ -21771,6 +21749,22 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                 const rtPt = (p, fresh) => { try { const g = S.segs || (S.segs = []); let s = g[g.length - 1]; if (fresh || !s) g.push([[p.lat, p.lon]]); else s.push([p.lat, p.lon]); } catch (e) { } };   // FIX: route points come from the GPS fixes themselves
                 const KF = { v: -1, lat: 0, lon: 0, ts: 0 };      // Kalman filter: smooths GPS noise using each fix's accuracy
                 const kfReset = () => { KF.v = -1; };
+                // ----- CRASH SAFETY (2026-12-11): the unfinished run is copied to this phone while it runs, and saved by itself next time the app opens -----
+                const JK = 'exama_run_live';
+                let jrAt = 0, jrQ = 0;
+                const r5 = n => Math.round(n * 1e5) / 1e5;
+                const jr = () => {
+                    jrQ = 0;
+                    try {
+                        if ((S.st !== 'running' && S.st !== 'paused') || !S.t0 || !window.loggedInMobile) return;
+                        jrAt = Date.now();
+                        localStorage.setItem(JK, JSON.stringify({ v: 1, mobile: String(window.loggedInMobile), st: S.st, t0: S.t0, paused: S.paused || 0, pauseAt: S.pauseAt || 0, dist: Math.round(S.dist * 10) / 10, splits: S.splits || [], segs: (S.segs || []).map(g => g.map(q => [r5(q[0]), r5(q[1])])), at: jrAt }));
+                    } catch (e) { }
+                };
+                const jrSoon = () => { if (jrQ || (S.st !== 'running' && S.st !== 'paused') || Date.now() - jrAt < 4000) return; jrQ = 1; setTimeout(jr, 0); };
+                const jrClear = () => { try { localStorage.removeItem(JK); } catch (e) { } };
+                document.addEventListener('visibilitychange', () => { if (document.hidden) jr(); });
+                window.addEventListener('pagehide', jr); window.addEventListener('beforeunload', jr);
                 const kfProc = (lat, lon, acc, t) => {
                     const Q = 4; acc = Math.max(1, acc);                   // Q = how fast a runner can change position (m/s)
                     if (KF.v < 0) { KF.lat = lat; KF.lon = lon; KF.ts = t; KF.v = acc * acc; }
@@ -21792,7 +21786,7 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                 };
                 const plId = () => { const u = String(window.RUN_PLAYLIST_URL || '').trim(); const m = u.match(/[?&]list=([\w-]+)/); return m ? m[1] : (/^[\w-]{10,}$/.test(u) ? u : ''); };
                 const paint = () => {
-                    const km = S.dist / 1000, sec = elapsed();
+                    const km = S.dist / 1000, sec = elapsed(); jrSoon();
                     if ($('rt-dist')) $('rt-dist').textContent = km.toFixed(2);
                     if ($('rt-time')) $('rt-time').textContent = mmss(sec);
                     if ($('rt-pace')) $('rt-pace').textContent = km >= 0.05 ? mmss(sec / km) : '--:--';
@@ -21824,6 +21818,7 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
 
                 // ----- GPS -----
                 const onPos = pos => {
+                    jrSoon();
                     if (S.st !== 'running' && S.st !== 'waiting' && S.st !== 'countdown') return;
                     const c = pos.coords, acc = c.accuracy || 999;
                     if (pos.timestamp && pos.timestamp <= (S.ts || 0)) return;   // duplicate / out-of-order fix
@@ -21871,13 +21866,13 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     if (S.watch != null) { try { navigator.geolocation.clearWatch(S.watch); } catch (e) { } }
                     S.watch = null; clearInterval(S.timer); S.timer = null; unlock(); setLocked(false); if (window.rtSayStop) window.rtSayStop();
                     clearTimeout(S.cd); S.cd = null; S.fix = null; { const co = $('rt-count'); if (co) { co.classList.add('hidden'); co.classList.remove('flex'); } }
-                    S.st = 'idle'; S.dist = 0; S.last = null; S.t0 = 0; S.paused = 0; S.fast = 0; S.ts = 0; S.segs = []; kfReset();
+                    S.st = 'idle'; S.dist = 0; S.last = null; S.t0 = 0; S.paused = 0; S.fast = 0; S.ts = 0; S.segs = []; kfReset(); jrClear();
                     gps('bg-gray-500', 'GPS off'); setUI('idle'); paint(); msg(IDLE_MSG);
                 };
                 const fail = t => { end(); if (window.showCustomAlert) window.showCustomAlert('GPS Run', t, 'info'); else alert(t); };
 
                 // ----- public actions -----
-                window.openRunTracker = function () { try { if (window.rtFlushPendingRuns) window.rtFlushPendingRuns(); } catch (e) { } const v = $('run-tracker'); if (!v) return; v.classList.remove('hidden'); setUI(S.st); paint(); if (S.st === 'idle') msg(IDLE_MSG); if (window.__rtMusicSync) window.__rtMusicSync(); };
+                window.openRunTracker = function () { try { if (window.rtFlushPendingRuns) window.rtFlushPendingRuns(); } catch (e) { } try { if (window.rtRecoverRun) window.rtRecoverRun(); } catch (e) { } const v = $('run-tracker'); if (!v) return; v.classList.remove('hidden'); setUI(S.st); paint(); if (S.st === 'idle') msg(IDLE_MSG); if (window.__rtMusicSync) window.__rtMusicSync(); };
                 window.closeRunTracker = async function () {
                     const v = $('run-tracker'); if (!v || S.locked) return;
                     if (S.st !== 'idle' && S.dist > 20) {
@@ -21922,7 +21917,7 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     tick();
                 };
                 window.cancelRunCountdown = function () { if (S.st === 'countdown') end(); };
-                window.startRunTracker = function () {
+                window.startRunTracker = function () { try { if (S.st === 'idle' && window.rtRecoverRun) window.rtRecoverRun(); } catch (e) { }
                     if (S.st !== 'idle') return;
                     cdAudio(); if (window.rtVoicePrep) window.rtVoicePrep();
                     if (!navigator.geolocation) return fail('This device does not support GPS in the app.');
@@ -21933,7 +21928,7 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     clearInterval(S.timer); S.timer = setInterval(paint, 500); paint();
                     runCountdown();
                 };
-                window.pauseRunTracker = function () {
+                window.pauseRunTracker = function () { setTimeout(jr, 50);
                     if (S.st === 'running') { S.st = 'paused'; S.pauseAt = Date.now(); setUI('paused'); msg('Paused.'); }
                     else if (S.st === 'paused') { S.paused += Date.now() - S.pauseAt; S.last = null; kfReset(); S.st = 'running'; setUI('running'); msg(bgOn ? 'You can lock your phone. Your run keeps tracking.' : 'Keep this screen open while you run.'); }
                     paint();
@@ -21942,7 +21937,7 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                 window.unlockRunTracker = function () { setLocked(false); };
                 window.stopRunTracker = async function () {
                     if (S.st === 'idle') return;
-                    const sec = elapsed(), m = S.dist, spC = (S.splits || []).slice(), shp = (window.__rtShape ? window.__rtShape() : null), rte = (window.__rtRouteCompact ? window.__rtRouteCompact() : null);
+                    const rec = S.rec || null; S.rec = null; const sec = elapsed(), m = S.dist, spC = (S.splits || []).slice(), shp = (window.__rtShape ? window.__rtShape() : null), rte = (window.__rtRouteCompact ? window.__rtRouteCompact() : null);
                     end();
                     const alertMsg = t => window.showCustomAlert ? window.showCustomAlert('GPS Run', t, 'info') : alert(t);
                     if (m < MIN_SAVE_M || sec < MIN_SAVE_S) return alertMsg('This run was too short to save (needs at least 10 m and 30 seconds).');
@@ -21950,12 +21945,35 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     const distance = Math.round(m / 10) / 100, time = Math.max(0.5, Math.round(sec / 6) / 10);
                     const paceMin = time / distance, pm = Math.floor(paceMin), pace = pm + ':' + Math.round((paceMin - pm) * 60).toString().padStart(2, '0').replace(/^60$/, '59');
                     const cals = Math.round(distance * 60);
-                    const __ts = Date.now(); try { const __id = await window.dbSendFitnessLog({ mobile: window.loggedInMobile, distance, time, pace, cals, date: window.formatDateDDMMYYYY(), timestamp: __ts, source: 'gps', splits: spC.map((c, i) => c - (i ? spC[i - 1] : 0)), avgSpeed: Math.round(distance / (time / 60) * 10) / 10, shape: shp || null, route: rte || null }); window.__lastSavedRun = { id: __id || null, timestamp: __ts }; }
+                    const __ts = rec ? rec.ts : Date.now(); try { const __id = await window.dbSendFitnessLog({ mobile: window.loggedInMobile, distance, time, pace, cals, date: window.formatDateDDMMYYYY(new Date(__ts)), timestamp: __ts, source: 'gps', ...(rec ? { recovered: true } : {}), splits: spC.map((c, i) => c - (i ? spC[i - 1] : 0)), avgSpeed: Math.round(distance / (time / 60) * 10) / 10, shape: shp || null, route: rte || null }); window.__lastSavedRun = { id: __id || null, timestamp: __ts }; }
                     catch (e) { console.error('run save', e); return alertMsg('The run could not be sent right now. It is kept on this phone and will be saved by itself when the internet is back.'); }
-                    if (window.showToast) window.showToast('Run Saved! 🏃', distance.toFixed(2) + ' km in ' + mmss(sec) + ' (' + pace + ' /km)' + (window.__runQueued ? ' · uploads when online' : ''), 'success');
+                    if (rec) alertMsg('Your run was interrupted (phone off, app closed or connection lost), so it was saved automatically: ' + distance.toFixed(2) + ' km in ' + mmss(sec) + ' (' + pace + ' /km).' + (window.__runQueued ? ' It uploads when you are online.' : '')); else if (window.showToast) window.showToast('Run Saved! 🏃', distance.toFixed(2) + ' km in ' + mmss(sec) + ' (' + pace + ' /km)' + (window.__runQueued ? ' · uploads when online' : ''), 'success');
                     try { if (window.renderFitnessMonitor) window.renderFitnessMonitor(); } catch (e) { }   // refresh Latest run + Week Curve right away
                     const v = $('run-tracker'); if (v) v.classList.add('hidden'); if (window.__rtMusicSync) window.__rtMusicSync();
                 };
+                // ----- Run recovery: an unfinished run found on this phone is finished and saved with the normal saver -----
+                window.rtRecoverRun = async function () {
+                    try {
+                        if (S.st !== 'idle' || window.__rtRecovering) return false;
+                        let raw = null; try { raw = localStorage.getItem(JK); } catch (e) { return false; }
+                        if (!raw) return false;
+                        let j = null; try { j = JSON.parse(raw); } catch (e) { }
+                        if (!j || !j.t0 || !j.at) { jrClear(); return false; }
+                        if (!window.loggedInMobile || typeof window.dbSendFitnessLog !== 'function') return false;   // not logged in yet: tried again later
+                        if (String(j.mobile) !== String(window.loggedInMobile)) return false;                           // another account's run: kept for that account
+                        jrClear();
+                        const endAt = (j.st === 'paused' && j.pauseAt) ? j.pauseAt : j.at;
+                        const sec = Math.max(0, (endAt - j.t0 - (j.paused || 0)) / 1000);
+                        if (!(j.dist >= MIN_SAVE_M) || sec < MIN_SAVE_S) return false;   // too short: dropped like a normal run
+                        S.st = 'paused'; S.t0 = j.t0; S.paused = j.paused || 0; S.pauseAt = endAt; S.dist = j.dist; S.splits = j.splits || []; S.segs = j.segs || []; S.last = null; S.fast = 0;
+                        S.rec = { ts: endAt };
+                        paint();
+                        window.__rtRecovering = true;
+                        try { await window.stopRunTracker(); } finally { window.__rtRecovering = false; }
+                        return true;
+                    } catch (e) { console.warn('run recovery', e); return false; }
+                };
+                (function () { let n = 0; const t = setInterval(() => { n++; let has = false; try { has = !!localStorage.getItem(JK); } catch (e) { } if (!has || n > 200) { clearInterval(t); return; } window.rtRecoverRun(); }, 3000); setTimeout(() => { try { window.rtRecoverRun(); } catch (e) { } }, 1500); })();
                 // ----- Music (2026-11-18): every student has a PERSONAL playlist of YouTube songs. Nothing is downloaded and nothing is saved to Drive:
                 // the songs are streamed by ONE hidden YouTube player that lives in <body>, so the music keeps playing when the run screen is closed or the run is finished.
                 // The list is kept in localStorage (rtPl_<mobile>) and copied to Firebase RTDB run_playlists/<mobile> (test mode: test_run_playlists/<mobile>) so it follows the student to a new phone.
@@ -23120,7 +23138,7 @@ window.stopRunTracker = async function () {
     const st = (window.studentsDB || []).find(z => String(z.mobile) === String(window.loggedInMobile));
     const __t0 = Number(s.t0) > 1e12 ? Number(s.t0) : 0, __end = Date.now();   // read before the tracker resets (heart-rate window)
     window.__lastSavedRun = null;
-    const ok = m >= 10 && sec >= 30 && m / sec <= 6.5;   // same floor as the saver: every saved run gets a card
+    const ok = m >= 10 && sec >= 30 && m / sec <= 6.5 && !window.__rtRecovering;   // same floor as the saver: every saved run gets a card
     const pr = os.apply(this, arguments);                // the database save keeps running in the background
     if (ok) {
         const km = m / 1000, now = new Date();
@@ -52346,7 +52364,7 @@ html.exk-anim .app-frame{animation-play-state:paused!important}
 #tg-watch-view .tg-chav img{width:100%;height:100%;object-fit:cover;display:block}
 #tg-watch-view .tg-chn{flex:1;min-width:0;font-size:.92rem;font-weight:800;color:var(--vx-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #tg-watch-view .tg-chrow .vx-act{flex:none;white-space:nowrap;margin-left:auto}
-#tg-watch-view .tg-chrow{border-bottom:0;padding-bottom:4px}#tg-watch-view .tg-acts{display:flex;gap:10px;padding:2px 0 8px}#tg-watch-view .tg-acts .vx-act{flex:1 1 0;min-width:0;justify-content:center;white-space:nowrap;margin:0!important}   /* Download + Mark Completed sit on their own line below the channel name */
+#tg-watch-view .tg-chrow{border-bottom:0;padding-bottom:4px}#tg-watch-view .tg-acts{display:flex;gap:10px;padding:14px 0 8px}#tg-watch-view .tg-acts .vx-act{flex:1 1 0;min-width:0;justify-content:center;white-space:nowrap;margin:0!important}   /* Download + Mark Completed sit on their own line below the channel name */
 #tg-watch-view .vx-pl small i{font-size:.62rem;margin-right:4px;opacity:.8}
 #tg-watch-view .tg-chav b{width:100%;height:100%;display:grid;place-items:center;font-size:1rem;font-weight:800;color:#4f46e5;background:#eef2ff}
 #tg-lectures-view .sk{background:linear-gradient(90deg,#e6eaf2 25%,#f4f6fb 40%,#e6eaf2 60%);background-size:300% 100%;animation:tgsk 1.4s ease-in-out infinite}
