@@ -15,6 +15,10 @@ Rules when editing:
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
 Change 2026-12-11 (bf): (1) My Classes tab switcher (My Batches / Feed) is now in capital letters. (2) Telegram My Batches cards show the channel's own photo (functions dpIc / dpFill, cached photo shows at once; a letter on a coloured circle when the channel has no photo) instead of the Telegram logo. (3) Telegram login card: glow (box-shadow) removed. (4) Fitness Monitor > Health: the Sync button is gone; the Health tab now syncs by itself about every minute while it is open (setInterval in script fitness-health) and the "Synced ... ago" text stays fresh. Style tg-fix-2026 at the end of the file.
+Change 2026-12-13 (eb): NOVA TEST > My Result: the summary card (Tests / Average / Best / Day streak + score bars) and the "Test history" heading above the search bar are removed (function homeH in script nq-js). Fix mistakes / Saved / Improve tiles, search, filters and the list are unchanged.
+Change 2026-12-13 (ea): NOVA TEST "Nova sent a broken reply". The batch reader (parse in function batch, script nq-js) needed the whole reply to be one perfect JSON. It now reads every complete question one by one (string-aware scan), so a cut-off reply, text around the JSON, trailing commas, raw new lines or stray backslashes only lose the bad question, not the batch; model "thought" parts are ignored; an unreadable reply is logged in the console ([nova test] unreadable reply) and retried.
+Change 2026-12-13 (dz): NOVA TEST Prepare stayed at 45% with "Slow connection": every batch request was cut at 40 s (timeout) and retried, so no question ever arrived. The timeout is now 110 s, and the waiting note names the real reason (slow answer / too many requests / server busy / connection / broken reply).
+Change 2026-12-13 (dy): NOVA TEST Prepare stuck at ~30% + console "Preview stopped: a loop ran longer than 400ms". The test builder (function go in script nq-js) waited for the network inside while / for loops; a loop guard counts that wait as loop time, killed the loop and the rejected promise left the ring frozen. The loops are now promise chains (same retries, same 4 parallel parts, same top-up rounds), the whole run is wrapped in try / catch so any error ends in the normal error screen, and the ring estimate may run 45 points ahead of the real count (was 30).
 Change 2026-12-13 (dx): Budget Room icon is now a shared-money wallet (a coin dropping into a wallet) instead of the door: dashboard / admin tile + bottom bar (symbol xi-room), Budget Manager header button, Budget Room list card icon and empty state (CSS mask on .fa-door-open inside the budget screens only; the Exam 'Enter Room' door is unchanged).
 Change 2026-12-13 (dw): Budget Room capsule is slimmer (34px buttons, 19px icons, still full width); Budget Room list cards are dark green like the header (white title, mint room icon, mint chips).
 Change 2026-12-13 (dv): (1) Budget Room card capsule (Members / Who spent what / Track) is full width with three equal sections and the icons on one line (the empty gap inside the buttons is gone). (2) EXAMS header rebuilt (style ex2-hdr-2026-dv): date sub text hidden (#ex2-date is still written by the script, just not shown), plain Sora title without the letter animation, new SVG icon on a white tile, softer gradient with light and shadow glows, Week / Month / Life switch centred and a little bigger.
@@ -5634,6 +5638,7 @@ html body #fitness-view #rm-feed .mpf-media :is(img,video){filter:none!important
             </div>
                 <div class="ex2-seg" id="ex2-seg" role="tablist" aria-label="Exam sections" data-t="up"><span class="ft-plate" aria-hidden="true"></span>
                     <button type="button" role="tab" class="on" data-t="up" onclick="exTab('up')"><i class="fa-regular fa-calendar-check"></i><span>Upcoming</span><b id="ex2-n" hidden></b></button>
+                    <button type="button" role="tab" data-t="book" onclick="exTab('book')"><i class="fa-solid fa-book-open"></i><span>Mistakes</span></button>
                     <button type="button" role="tab" data-t="hist" onclick="exTab('hist')"><i class="fa-solid fa-clock-rotate-left"></i><span>History</span></button>
                 </div>
             </div>
@@ -5731,6 +5736,7 @@ html body #fitness-view #rm-feed .mpf-media :is(img,video){filter:none!important
 #focus-perf-card.fp-isday #fpc-sub{display:none}
 #focus-perf-card .fp-dn{padding:0;margin:0}
 </style>
+                <div id="ex2-p-book" class="ex2-p" role="tabpanel"></div>
                 <div id="ex2-p-hist" class="ex2-p" role="tabpanel">
                 <div class="ex2-cc" id="pv-curve-card">
                     <i class="ex2-glow a"></i><i class="ex2-glow b"></i>
@@ -10390,15 +10396,7 @@ W.addEventListener('hashchange', () => { if (location.hash === '#doubt-board' &&
 (function () {
     const l = $('db-list'), v = $('doubt-board-view'); if (!l || !v) return;
     const bar = v.querySelector('.db-bar'); let last = 0, busy = false;
-    l.addEventListener('scroll', () => {
-        if (busy) return; busy = true;
-        requestAnimationFrame(() => {
-            busy = false; const y = l.scrollTop, d = y - last, on = v.classList.contains('db-fold'), h = bar ? bar.offsetHeight : 60;
-            if (y <= 24) { if (on) v.classList.remove('db-fold'); last = y; }
-            else if (d > 6 && y > h + 20) { if (!on) v.classList.add('db-fold'); last = y; }
-            else if (d < -6) { if (on) v.classList.remove('db-fold'); last = y; }
-        });
-    }, { passive: true });
+    
 })();
 setInterval(() => { attach(); tiles(); }, 1500);
 </script>
@@ -15659,15 +15657,11 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     const c = act.find(x => x.id === SEL), formOpen = !el('ch-form').classList.contains('hidden');
                     const best = Math.max.apply(null, [0].concat(cs.map(x => stat(x).best))), won = cs.reduce((a, x) => a + stat(x).done, 0);
                     el('ch-next').innerHTML = c ? head(c) : headEmpty(best, won, cs.length);
-                    el('ch-hero').classList.toggle('col', HC);
+                    HC = el('ch-hero').classList.contains('col');
                     el('ch-plus').style.opacity = c ? .45 : 1; el('ch-main').classList.toggle('hidden', formOpen);
                     const tb = el('ch-tabs'); tb.classList.toggle('hidden', !c || formOpen); tb.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === TAB));
                     const bd = el('ch-body'); bd.classList.toggle('chx-fix', !!c && !formOpen);
-                    if (!bd._cx) { bd._cx = 1; bd.addEventListener('scroll', () => {   // phones: the header folds away while the student scrolls the feed
-                        if (window.innerWidth >= 640) return;
-                        if (!HC && bd.scrollTop > 70 && bd.scrollHeight - bd.clientHeight > 260) { HC = true; el('ch-hero').classList.add('col'); }
-                        else if (HC && bd.scrollTop <= 2) { HC = false; el('ch-hero').classList.remove('col'); }
-                    }, { passive: true }); }
+                    
                     el('ch-list').innerHTML = (c ? active(c, act, fin)
                         : '<div class="ch-emp"><i class="fa-solid fa-fire"></i><b>' + (cs.length ? 'Start your next challenge' : 'Challenge yourself') + '</b><p>Name it, pick the days (or no end) and list what you will do every day. Tick it off each evening. Miss one and the challenge breaks.</p><div class="chx-ft2"><div><i class="fa-solid fa-list-check"></i>Daily checklist feed</div><div><i class="fa-solid fa-medal"></i>Streak badges</div><div><i class="fa-solid fa-shield-halved"></i>Immunity saves a day</div></div><button type="button" class="ch-ab" style="max-width:280px;margin:16px auto 0" onclick="__chForm(true)"><i class="fa-solid fa-plus"></i> Create a challenge</button></div>'
                         + (fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join('') : ''));
@@ -33934,9 +33928,11 @@ YOUR DIRECTIVES:
                     const bn = $('room-ended-banner');
                     if (ended) {
                         let inner;
-                        if (admin) inner = `<div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-center gap-3"><i class="fa-solid fa-flag-checkered text-amber-500 text-xl"></i><div class="min-w-0"><p class="text-sm font-black text-amber-800">Room ended</p><p class="text-[11px] font-bold text-amber-700/80">${submittedCount(room)} of ${ms.length} students submitted. Room data is deleted automatically once everyone submits.</p></div></div>`;
-                        else if (room.submitted && room.submitted[myId()]) inner = `<div class="bg-green-50 border border-green-200 rounded-2xl p-3.5 flex items-center gap-3"><i class="fa-solid fa-circle-check text-green-500 text-xl"></i><p class="text-sm font-black text-green-800">You have submitted your portion.</p></div>`;
-                        else inner = `<div class="bg-red-50 border border-red-200 rounded-2xl p-3.5 flex items-center justify-between gap-3"><div class="min-w-0"><p class="text-sm font-black text-red-700">Room ended</p><p class="text-[11px] font-bold text-red-600/80">Submit your portion to add it to your Budget Manager.</p></div><button onclick="window.openSettle('${room.id}')" class="shrink-0 bg-red-600 text-white px-3 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider active:scale-95">Submit</button></div>`;
+                        const card = (title, text, extra) => `<div class="rme"><div class="rme-top"><span class="rme-ic"><i class="fa-solid fa-flag-checkered"></i></span><div><b>${title}</b><p>${text}</p></div></div>${extra || ''}</div>`;
+                        const sc = submittedCount(room), bar = `<div class="rme-n"><span>Submitted</span><span>${sc} of ${ms.length}</span></div><div class="rme-bar"><i style="width:${ms.length ? sc / ms.length * 100 : 0}%"></i></div>`;
+                        if (admin) inner = card('Room ended', 'Room data is deleted automatically once everyone submits.', bar);
+                        else if (room.submitted && room.submitted[myId()]) inner = card('You’re all done', 'Your portion has been submitted.', bar);
+                        else inner = card('Room ended', 'Submit your portion to add it to your Budget Manager.', bar + `<button class="rme-btn" onclick="window.openSettle('${room.id}')">Submit my portion</button>`);
                         bn.innerHTML = inner; bn.classList.remove('hidden');
                     } else { bn.classList.add('hidden'); bn.innerHTML = ''; }
 
@@ -39506,15 +39502,7 @@ html.is-tablet.is-landscape .mw-game.mw-nopad .mw-pad{display:none}.mw-fin{displ
         var v = document.getElementById(viewId); if (!v || v.__dk) return; var sc = v.querySelector(sel), hd = v.querySelector('.dk-hdr'); if (!sc || !hd) return;
         v.__dk = 1; var folded = false, busy = false;
         function set(f) { if (f !== folded) { folded = f; hd.classList.toggle('dk-folded', f); } }
-        sc.addEventListener('scroll', function () {
-            if (busy) return; busy = true;
-            requestAnimationFrame(function () {
-                busy = false; var t = sc.scrollTop;
-                if (!folded) { var fi = hd.querySelector('.dk-fold-in'); if (t > 40 && sc.scrollHeight - sc.clientHeight > (fi ? fi.offsetHeight : 120) + 90) set(true); }
-                else if (t < 8) set(false);
-            });
-        }, { passive: true });
-        v.__dkReset = function () { set(false); };
+        v.__dkReset = function () { hd.classList.remove('dk-folded'); };
     }
     window.dkFoldReset = function (id) { var v = document.getElementById(id); if (v && v.__dkReset) v.__dkReset(); };
     function init() { bind('video-hub-view', '.vx-scroll'); }
@@ -43705,7 +43693,7 @@ Write a short normal introduction before the blocks and a one-line closing after
         hd.addEventListener('click', onClick); hd.addEventListener('keydown', onKey);
         hd.addEventListener('input', function (e) { if (e.target && e.target.id === 'nr-q') { syncX(); var sf = $('nr-sf'); if (sf) sf.classList.remove('bad'); } });
         var rt = $('nr-root'), last = 0;
-        if (rt) rt.addEventListener('scroll', function () { var t = rt.scrollTop, d = t - last; last = t; if (Date.now() < (S.lock || 0) || document.activeElement === $('nr-q')) return; if (t < 12 || d < -8) fold(false); else if (d > 8 && t > 70) fold(true); }, { passive: true });
+        
         hd.addEventListener('focusin', function (e) { if (e.target && e.target.id === 'nr-q') fold(false); });
         var m = $('nr-mic'); if (m && !(window.SpeechRecognition || window.webkitSpeechRecognition)) m.hidden = true;
         document.addEventListener('keydown', function (e) { if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || !/^#nova-research/.test(location.hash)) return; if (/^(input|textarea|select)$/i.test((e.target || {}).tagName || '')) return; e.preventDefault(); var i = $('nr-q'); if (i) i.focus(); });
@@ -45194,7 +45182,7 @@ var PSTEPS = ['Understanding your topic', 'Writing exam-level questions', 'Check
 function prepStep(p) { return p < 10 ? 0 : p < 50 ? 1 : p < 78 ? 2 : p < 92 ? 3 : 4; }
 function prepPct() {
   var real = S.want ? S.got / S.want * 100 : 0, el = Math.max(0, (Date.now() - (S.t0 || Date.now())) / 1000), tau = 9 + S.want * 0.3;
-  var est = 92 * (1 - Math.exp(-el / tau)), v = Math.max(real, Math.min(est, real + 30));
+  var est = 92 * (1 - Math.exp(-el / tau)), v = Math.max(real, Math.min(est, real + 45));
   S.pct = Math.max(S.pct || 0, Math.min(S.got >= S.want ? 100 : 99, Math.round(v)));
   return S.pct;
 }
@@ -45206,7 +45194,7 @@ function paintPrep() {
   r.style.setProperty('--p', p); if (b) b.textContent = p + '%';
   var idle = Date.now() - (S.mv || S.t0 || Date.now()) > 20000, nt = $('nq-pnote');
   if (r.parentNode) r.parentNode.classList.toggle('q6-wait', idle);
-  if (nt) nt.textContent = idle ? (S.lastErr ? 'Slow connection, trying again\u2026' : 'Still working. Nova is taking longer than usual\u2026') : '';
+  if (nt) nt.textContent = idle ? (!S.lastErr ? 'Still working. Nova is taking longer than usual\u2026' : /timeout/.test(S.lastErr) ? 'Nova is slow right now, still waiting for the answer\u2026' : /429/.test(S.lastErr) ? 'Nova is busy (too many requests), trying again\u2026' : /HTTP 5\d\d|Server/.test(S.lastErr) ? 'The Nova server is busy, trying again\u2026' : /fetch|network|load failed/i.test(S.lastErr) ? 'Connection problem, trying again\u2026' : 'Nova sent a broken reply, trying again\u2026') : '';
   if (g) g.textContent = S.got + ' of ' + S.want + ' questions ready';
   if (st) { var t = PSTEPS[si] + '\u2026'; if (st.textContent !== t) { st.textContent = t; st.classList.remove('q5-go'); void st.offsetWidth; st.classList.add('q5-go'); } }
   if (ds && ds.children.length) for (var k = 0; k < ds.children.length; k++) ds.children[k].className = k < si ? 'dn' : k === si ? 'on' : '';
@@ -45240,11 +45228,10 @@ function homeH() {
   return '<div class="q2"><div class="q2-cols" data-tab="' + S.tab + '"><div>' + heroH()
     + (S.err ? '<div class="nq-bn e"><span>' + esc(S.err) + '</span><button type="button" data-q="go">Try again</button></div>' : '')
     + (S.ready && !S.busy ? '<div class="nq-bn o"><span>Your test is ready.</span><button type="button" data-q="open">Open test</button></div>' : '')
-    + '</div><div><div class="q2-box"><div class="q2-st" data-dm-keep><div><b>' + h.length + '</b><span>Tests</span></div><div><b>' + avg + '%</b><span>Average</span></div><div><b>' + best + '%</b><span>Best</span></div><div><b>' + streak(h) + '</b><span>Day streak</span></div></div>'
-    + (h.length > 1 ? '<div class="q2-bars">' + h.slice(0, 14).map(function (x, i) { return '<button type="button" data-q="det" data-v="' + i + '" style="height:' + Math.max(8, pc(x)) + '%;background:' + col(pc(x)) + '" aria-label="' + esc(x.t) + ' ' + pc(x) + '%"></button>'; }).reverse().join('') + '</div>' : '') + '</div>'
+    + '</div><div>'
     + '<div class="q2-tri">' + tile('fix', 'fa-wrench', 'Fix mistakes', m + (m === 1 ? ' question' : ' questions'), !m) + tile('saved', 'fa-bookmark', 'Saved', sv + (sv === 1 ? ' question' : ' questions'), !sv) + tile('weak', 'fa-bullseye', 'Improve', weak ? esc(weak) : 'No weak topic', !weak) + '</div>'
     + (S.undo ? '<div class="nq-bn o"><span>Test deleted.</span><button type="button" data-q="undo">Undo</button></div>' : '')
-    + (h.length ? '<h4 style="margin-top:8px">Test history</h4><input class="q2-inp" id="q2-find" type="search" placeholder="Search your tests" aria-label="Search your tests" value="' + esc(S.find) + '">' + chips('hf', [['all', 'All (' + h.length + ')'], ['weak', 'Below 50% (' + h.filter(function (x) { return pc(x) < 50; }).length + ')'], ['strong', '80% and above (' + h.filter(function (x) { return pc(x) >= 80; }).length + ')']], S.hf) : '')
+    + (h.length ? '<input class="q2-inp" style="margin-top:8px" id="q2-find" type="search" placeholder="Search your tests" aria-label="Search your tests" value="' + esc(S.find) + '">' + chips('hf', [['all', 'All (' + h.length + ')'], ['weak', 'Below 50% (' + h.filter(function (x) { return pc(x) < 50; }).length + ')'], ['strong', '80% and above (' + h.filter(function (x) { return pc(x) >= 80; }).length + ')']], S.hf) : '')
     + '<div class="q2-list" id="q2-list">' + cardsH() + '</div></div></div></div>';
 }
 function qH(q, k, p, st) {
@@ -45346,22 +45333,47 @@ function hook() {
   w.__nq = 1; window.submitAutoQuiz = w;
 }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-function batch(prompt, ctls) {   /* one request; 40 s timeout (a hung request used to hold the screen for ever), Cancel button aborts it, coming back from the background restarts it (soft) */
+function batch(prompt, ctls) {   /* one request; 110 s timeout (2026-12-13 dz: was 40 s, which cut slow but healthy replies and left the ring at 45%) (a hung request used to hold the screen for ever), Cancel button aborts it, coming back from the background restarts it (soft) */
   var ctl = window.AbortController ? new AbortController() : null, tm = 0;
-  if (ctl) { tm = setTimeout(function () { ctl.__to = 1; try { ctl.abort(); } catch (e) { } }, 40000); if (ctls) ctls.push(ctl); }
+  if (ctl) { tm = setTimeout(function () { ctl.__to = 1; try { ctl.abort(); } catch (e) { } }, 110000); if (ctls) ctls.push(ctl); }
   function done() { clearTimeout(tm); if (ctls && ctl) { var i = ctls.indexOf(ctl); if (i > -1) ctls.splice(i, 1); } }
+  /* 2026-12-13 ea: tolerant reader. Takes every complete question object out of the reply one by one (string-aware brace scan), so a cut-off reply, text before / after the JSON,
+     a trailing comma, a raw new line or a stray backslash inside a question no longer breaks the whole batch (it used to be "Nova sent a broken reply"). */
+  function one(t) {
+    try { return JSON.parse(t); } catch (e) { }
+    try { return JSON.parse(t.replace(/,\s*([}\]])/g, '$1').replace(/[\u0000-\u001f]+/g, ' ').replace(/\\(?!["\\\/bfnrtu])/g, '\\\\')); } catch (e) { }
+    return null;
+  }
+  function scan(s) {
+    var out = [], k = s.search(/"questions"\s*:\s*\[/), i = k > -1 ? s.indexOf('[', k) + 1 : s.indexOf('[') + 1, depth = 0, str = false, esc = false, st = -1, c, o;
+    if (i <= 0) return out;
+    for (; i < s.length; i++) {
+      c = s.charAt(i);
+      if (str) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') str = false; continue; }
+      if (c === '"') { str = true; continue; }
+      if (c === '{') { if (depth++ === 0) st = i; }
+      else if (c === '}') { if (depth > 0 && --depth === 0 && st > -1) { o = one(s.slice(st, i + 1)); if (o && typeof o === 'object') out.push(o); st = -1; } }
+      else if (c === ']' && depth === 0) break;
+    }
+    return out;
+  }
   function parse(s) {
-    var a = s.indexOf('{'); if (a < 0) throw new Error('Bad reply'); var t = s.slice(a), z = t.lastIndexOf('}');
-    if (z < 0) throw new Error('Bad reply');
-    try { return JSON.parse(t.slice(0, z + 1)).questions || []; }
-    catch (e) { return JSON.parse(t.slice(0, z + 1) + ']}').questions || []; }   /* reply cut off in the middle: keep the complete questions */
+    s = String(s || '').replace(/```[a-z]*/gi, '');
+    var list = scan(s);
+    if (!list.length) {   /* whole-reply fallbacks */
+      var a = s.indexOf('{'), z = s.lastIndexOf('}'), o = a > -1 && z > a ? one(s.slice(a, z + 1)) : null;
+      list = (o && o.questions) || (Array.isArray(o) ? o : []);
+    }
+    list = list.filter(function (q) { return q && q.question && Array.isArray(q.options) && q.options.length > 1; });
+    if (!list.length) { console.warn('[nova test] unreadable reply:', s.slice(0, 400)); throw new Error('Bad reply'); }
+    return list;
   }
   return fetch(window.WORKER_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'auto_quiz', contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.4 } }), signal: ctl ? ctl.signal : undefined })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (j) {
       done(); var p = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
       if (!p) throw new Error(j && j.error ? 'Server error' : 'Empty reply');
-      return parse(p.map(function (x) { return x.text || ''; }).join(''));
+      return parse(p.filter(function (x) { return !x.thought; }).map(function (x) { return x.text || ''; }).join(''));
     })
     .catch(function (e) {
       done(); var soft = !!(ctl && ctl.__soft), er = new Error(soft ? 'soft' : ctl && ctl.__to ? 'timeout' : (e && e.message) || 'error'); er.soft = soft;
@@ -45396,22 +45408,42 @@ async function go() {
     });
     bad = 0; S.mv = Date.now(); S.lastErr = ''; if (job === S.job) { S.got = data.length; paintPrep(); }
   }
-  async function worker() {   /* takes the next part, retries a failed request twice; a request restarted after the app was in the background does not count as a failure */
+  /* 2026-12-13 (dy): NO loop waits on the network any more. The old while / for loops had an await inside, so a loop guard (the preview's "a loop ran longer than 400ms")
+     counted the whole network wait as loop time, stopped the loop, the rejected promise was never caught and the ring stayed at ~30% for ever. Same logic, written with promise chains. */
+  function worker() {   /* takes the next part, retries a failed request twice; a request restarted after the app was in the background does not count as a failure */
     var soft = 0;
-    while (live() && nextPart < parts && data.length < n) {
-      var part = nextPart++, need = Math.min(CH, n - part * CH); if (need <= 0) break;
-      for (var t = 0; t < 3 && live(); t++) {
-        try { add(await batch(prompt(need, part), ctls)); break; }
-        catch (e) { if (job !== S.job) return; if (e && e.soft && soft++ < 3) { t--; continue; } console.warn('[nova test]', e); bad++; await sleep(1200 * (t + 1)); }
-      }
+    function attempt(part, need, t) {
+      if (!(t < 3 && live())) return Promise.resolve();
+      return batch(prompt(need, part), ctls).then(function (list) { add(list); }, function (e) {
+        if (job !== S.job) return;
+        if (e && e.soft && soft++ < 3) return attempt(part, need, t);
+        console.warn('[nova test]', e); bad++;
+        return sleep(1200 * (t + 1)).then(function () { return attempt(part, need, t + 1); });
+      });
     }
+    function next() {
+      if (!(live() && nextPart < parts && data.length < n)) return Promise.resolve();
+      var part = nextPart++, need = Math.min(CH, n - part * CH); if (need <= 0) return Promise.resolve();
+      return attempt(part, need, 0).then(next);
+    }
+    return next();
   }
-  var pool = []; for (var w = 0; w < Math.min(PAR, parts); w++) { pool.push(worker()); if (w < PAR - 1) await sleep(250); }
-  await Promise.all(pool);
+  var pool = [];
+  function startPool(w) {
+    if (w >= Math.min(PAR, parts)) return Promise.resolve();
+    pool.push(worker());
+    return (w < PAR - 1 ? sleep(250) : Promise.resolve()).then(function () { return startPool(w + 1); });
+  }
   /* top up: duplicates or failed parts leave the test short, ask for what is missing (a few rounds, then stop) */
-  for (var rd = 0; rd < 4 && live() && data.length < n; rd++) {
-    try { add(await batch(prompt(Math.min(CH, n - data.length), -1), ctls)); } catch (e) { if (job !== S.job) return; if (!(e && e.soft)) { console.warn('[nova test]', e); bad++; await sleep(1200 * (rd + 1)); } }
+  function topUp(rd) {
+    if (!(rd < 4 && live() && data.length < n)) return Promise.resolve();
+    return batch(prompt(Math.min(CH, n - data.length), -1), ctls).then(function (list) { add(list); }, function (e) {
+      if (job !== S.job) return 'stop';
+      if (!(e && e.soft)) { console.warn('[nova test]', e); bad++; return sleep(1200 * (rd + 1)); }
+    }).then(function (r) { return r === 'stop' ? undefined : topUp(rd + 1); });
   }
+  try { await startPool(0); await Promise.all(pool); await topUp(0); }
+  catch (e) { console.warn('[nova test]', e); S.lastErr = S.lastErr || String((e && e.message) || e); }   /* never leave the ring hanging: fall through to the result / error screen */
   if (job !== S.job) return;
   S.busy = false; stopTick(); S.ctls = null;
   if (!data.length) { S.err = failMsg(); return render(); }
@@ -45566,7 +45598,7 @@ html body #student-view .sd-tiles > div:nth-child(1){
             if (!folded && top > 56 && (sc.scrollHeight - sc.clientHeight) - foldH() > 40) go(true);      // only fold when there is room to keep scrolling
             else if (folded && top < 8) go(false);
         }
-        sc.addEventListener('scroll', function () { if (Date.now() >= lock) update(); }, { passive: true });
+        sc.__ts = { folded: function () { return folded; }, fold: go };
     }
     function init() { setup('syllabus-view', ['.tp2-score', '.hx-chips']); }   /* Weekly Targets now uses wtc-js below */
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
@@ -45608,6 +45640,7 @@ html body #student-view .sd-tiles > div:nth-child(1){
         }
         function queue() { if (!mraf) mraf = requestAnimationFrame(measure); }
         sc.classList.add('wtc-sc'); V.classList.add('wtc');
+        sc.__ts = { folded: function () { return D > 0 && sc.scrollTop >= D - 2; }, fold: function (on) { sc.scrollTo({ top: on ? D : 0, behavior: 'smooth' }); }, min: function () { return D + 4; }, top: function () { return D + 2; } };
         sc.addEventListener('scroll', function () { if (!raf) raf = requestAnimationFrame(apply); }, { passive: true });
         new MutationObserver(queue).observe(V, { attributes: true, attributeFilter: ['class'] });
         window.addEventListener('resize', queue); window.addEventListener('orientationchange', function () { setTimeout(queue, 250); });
@@ -50106,20 +50139,7 @@ html.bn-imm #bn{transform:translateY(calc(100% + 24px))!important;opacity:0!impo
     }
   }
   (function () { var s = $('student-pending-exams'); if (s && W.MutationObserver) new MutationObserver(mirror).observe(s, { childList: true, subtree: true }); mirror(); })();
-  (function () {
-    var sc = $('ex2-scroll'), hd = D.querySelector('#exams-view .ex2-hd'); if (!sc || !hd) return;
-    var folded = false, busy = false;
-    function set(f) { if (f !== folded) { folded = f; hd.classList.toggle('ex2-folded', f); } }
-    sc.addEventListener('scroll', function () {
-      if (busy) return; busy = true;
-      requestAnimationFrame(function () {
-        busy = false; var t = sc.scrollTop;
-        if (!folded) { var fi = hd.querySelector('.ex2-fold-in'); if (t > 40 && sc.scrollHeight - sc.clientHeight > (fi ? fi.offsetHeight : 120) + 90) set(true); }
-        else if (t < 8) set(false);
-      });
-    }, { passive: true });
-    W.__ex2Unfold = function () { set(false); };
-  })();
+  W.__ex2Unfold = function () { var h = D.querySelector('#exams-view .ex2-hd'); if (h) h.classList.remove('ex2-folded'); };
   /* header range label (#ex2-rng-t) mirrors the History badge text that pvRender writes into #pv-week */
   (function () {
     var src = $('pv-week'), dst = $('ex2-rng-t'); if (!src || !dst) return;
@@ -50158,7 +50178,7 @@ html.bn-imm #bn{transform:translateY(calc(100% + 24px))!important;opacity:0!impo
       if (!ok) return; ok = false;
       var t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
       if (Date.now() - t0 > 800 || Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-      var to = dx < 0 ? 'hist' : 'up'; if (to === tab) return;
+      var ord = ['up', 'book', 'hist'], to = ord[ord.indexOf(tab) + (dx < 0 ? 1 : -1)]; if (!to) return;
       slide(to, dx < 0 ? 'l' : 'r');
     }, { passive: true });
   })();
@@ -50167,8 +50187,9 @@ html.bn-imm #bn{transform:translateY(calc(100% + 24px))!important;opacity:0!impo
     var sg = $('ex2-seg'); if (sg) sg.setAttribute('data-t', t);
     var bs = D.querySelectorAll('#ex2-seg button');
     for (var i = 0; i < bs.length; i++) { var on = bs[i].getAttribute('data-t') === t; bs[i].classList.toggle('on', on); bs[i].setAttribute('aria-selected', on ? 'true' : 'false'); }
-    ['up', 'perf', 'hist'].forEach(function (k) { var p = $('ex2-p-' + k); if (p) p.classList.toggle('on', k === t); });
+    ['up', 'perf', 'hist', 'book'].forEach(function (k) { var p = $('ex2-p-' + k); if (p) p.classList.toggle('on', k === t); });
     if (t === 'up') mirror();
+    if (t === 'book' && W.mbOpen) W.mbOpen();
     if (t === 'hist' && typeof W.pvRender === 'function') { try { W.pvRender(); } catch (e) { } }
     scrollTop($('ex2-scroll'));
   };
@@ -54532,11 +54553,8 @@ var sc=D.querySelector('#tg-lectures-view .vx-scroll'),tabs=$('mc-tabs');if(!sc|
 var last=0,acc=0,lock=0,hid=false;
 function set(h){if(h===hid)return;hid=h;tabs.classList.toggle('mc-hide',h);lock=Date.now()+380}
 /* tab switcher folds away while scrolling down, returns when scrolling up or at the top */
-sc.addEventListener('scroll',function(){var y=sc.scrollTop;if(Date.now()<lock){last=y;return}var d=y-last;last=y;
- if(y<24){set(false);acc=0;return}
- if(d*acc<0)acc=0;acc+=d;
- if(acc>14&&sc.scrollHeight-sc.clientHeight>140)set(true);else if(acc<-10)set(false)},{passive:true});
-W.mcGo=function(t,dir){if(t===W.__mcTab)return;sc.scrollTop=0;last=0;acc=0;set(false);W.mcTab(t);
+
+W.mcGo=function(t,dir){if(t===W.__mcTab)return;sc.scrollTop=0;tabs.classList.remove('mc-hide');W.mcTab(t);
  var el=$(t==='feed'?'mc-feed':'tg-dynamic-container');if(!el)return;dir=dir||(t==='feed'?1:-1);
  el.classList.remove('mc-sl','mc-sr');void el.offsetWidth;el.classList.add(dir>0?'mc-sl':'mc-sr')};
 /* swipe left = Feed, swipe right = My Batches */
@@ -55966,6 +55984,303 @@ html:is(.exk-on,.kb-open) #nova-inputbar{padding-bottom:8px!important}
       if (atBot && h > 0) box.scrollTop = box.scrollHeight;
     }).observe(box);
   } catch (e) { console.warn('[nova chat bottom]', e); }
+})();
+</script>
+<style id="mistake-book-css">/* MISTAKE BOOK: same look as the upcoming exam cards */
+#exams-view #ex2-seg[data-t] .ft-plate{left:0;right:66.667%}
+#exams-view #ex2-seg[data-t="book"] .ft-plate{left:33.333%;right:33.333%}
+#exams-view #ex2-seg[data-t="hist"] .ft-plate{left:66.667%;right:0}
+#exams-view #ex2-seg[data-t="up"] .ft-plate::before,#exams-view #ex2-seg[data-t="hist"] .ft-plate::after{opacity:0}
+#exams-view #ex2-seg[data-t="book"] .ft-plate::before,#exams-view #ex2-seg[data-t="book"] .ft-plate::after,#exams-view #ex2-seg[data-t="hist"] .ft-plate::before{opacity:1}
+@media(max-width:379px){#exams-view #ex2-seg button i{display:none}}
+#exams-view .ex2-tt{transition:max-height .42s cubic-bezier(.32,.72,0,1),opacity .25s;max-height:90px}
+#exams-view .ex2-hd{transition:padding .42s}
+#exams-view .ex2-hd.ex2-folded{padding-top:max(8px,env(safe-area-inset-top))}
+#exams-view .ex2-hd.ex2-folded .ex2-tt{max-height:0;min-height:0;margin-top:0;margin-bottom:0;opacity:0;overflow:hidden;pointer-events:none}
+.mb,.mbp,.mbs{color:#1e293b}
+.mb{display:flex;flex-direction:column;gap:12px;padding-bottom:28px;container-type:inline-size}
+.mb *,.mbp *,.mbs *{box-sizing:border-box}
+.mb button,.mbp button,.mbs button{font-family:inherit;cursor:pointer}.mb button:disabled,.mbs button:disabled{opacity:.45}
+.mb :focus-visible,.mbp :focus-visible,.mbs :focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.mb-top,.mb-c{min-width:0;overflow-wrap:anywhere;border:1px solid #e5e7eb;box-shadow:0 8px 30px rgba(0,0,0,.05);background:radial-gradient(circle at 100% 0,rgba(59,130,246,.13),transparent 48%),radial-gradient(circle at 0 100%,rgba(34,211,238,.11),transparent 48%),#fff}
+.mb-top{display:grid;gap:14px;border-radius:2rem;padding:20px}
+.mb-top h3{margin:0;font-size:21px;font-weight:800;line-height:1.2}.mb-top p{margin:5px 0 0;font-size:12px;color:#64748b}
+.mb-bar{height:6px;margin-top:12px;border-radius:9px;background:#e8edf5;overflow:hidden}.mb-bar i{display:block;height:100%;background:#16a34a}
+.mb-act{display:grid;grid-template-columns:1.4fr 1fr;gap:8px}
+.mb-go,.mb-alt{min-height:48px;border-radius:14px;font-size:14px;font-weight:800;padding:0 12px}
+.mb-go{border:1px solid #2563eb;background:#2563eb;color:#fff}.mb-alt{border:1px solid #dbe3ef;background:#fff;color:#1d4ed8}
+.mb-seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:3px;padding:3px;border-radius:14px;background:#e9ebf2}
+.mb-seg button{border:0;background:none;border-radius:11px;padding:9px 4px;font-size:12px;font-weight:800;color:#64748b}
+.mb-seg button.on{background:#fff;color:#1d4ed8;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.mb-find{display:flex;gap:8px}.mb-in{min-width:0;border:1px solid #e5e7eb;border-radius:14px;padding:11px 12px;font:14px inherit;background:#fff;color:#1e293b}
+input.mb-in{flex:1}select.mb-in{max-width:42%}
+.mb-list{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);align-items:start}
+@container (min-width:680px){.mb-top{grid-template-columns:minmax(0,1fr) 340px;align-items:center}.mb-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (min-width:1080px){.mb-list{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.mb-c{border-radius:22px;padding:15px}
+.mb-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;font-weight:700;color:#64748b}
+.mb-meta span:first-child{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mb-meta span+span{flex:none;color:#e11d48}
+.mb-c p{margin:9px 0 10px;font-size:14px;font-weight:700;line-height:1.5;white-space:pre-wrap}
+.mb-o{display:flex;gap:9px;width:100%;text-align:left;border:1px solid #e5e7eb;border-radius:12px;padding:10px 11px;margin-bottom:6px;font-size:13px;background:#fff;color:inherit}
+.mb-o.c{background:#ecfdf3;border-color:#86d9a5}.mb-o.w{background:#fff1f2;border-color:#fda4af}
+.mb-ex{font-size:13px;line-height:1.55;background:#f1f5fd;border-radius:12px;padding:10px 12px;margin:8px 0;white-space:pre-wrap}
+.mb-row{display:flex;flex-wrap:wrap;gap:6px}
+.mb-b{min-height:38px;border:1px solid #e5e7eb;background:#fff;border-radius:11px;padding:0 12px;font-size:12px;font-weight:800;color:#334155}
+.mb-b.p{background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8;margin-right:auto}.mb-b.on{color:#1d4ed8;background:#eff6ff}
+.mb-e{grid-column:1/-1;text-align:center;padding:30px 18px;border:2px dashed #cbd5e1;border-radius:22px;font-size:13px;color:#64748b}
+.mbs{position:absolute;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;background:rgba(15,23,42,.5)}
+.mbs>div{width:100%;max-width:440px;max-height:92%;overflow:auto;background:#fff;border-radius:26px 26px 0 0;padding:20px 18px max(18px,env(safe-area-inset-bottom))}
+.mbs h4{margin:0;font-size:18px;font-weight:800}.mbs label{display:block;margin:14px 0 6px;font-size:12px;font-weight:700;color:#64748b}
+.mbs .mb-go{width:100%;margin-top:18px}.mbs .mb-alt{width:100%;margin-top:8px;border:0}
+@media(min-width:640px){.mbs{align-items:center;padding:16px}.mbs>div{border-radius:26px}}
+.mbp{position:absolute;inset:0;z-index:60;background:#f4f5f9;display:flex;flex-direction:column}
+.mbp-h{display:flex;align-items:center;gap:12px;padding:max(14px,env(safe-area-inset-top)) 16px 12px;background:#fff;font-weight:800;font-size:13px}
+.mbp-h button{border:0;background:#f1f5f9;width:38px;height:38px;border-radius:12px}
+.mbp-h div{flex:1;height:7px;border-radius:9px;background:#e8edf5;overflow:hidden}.mbp-h div i{display:block;height:100%;background:#2563eb}
+.mbp-s{flex:1;overflow:auto;padding:16px 16px max(24px,env(safe-area-inset-bottom))}.mbp-s>div{max-width:680px;margin:0 auto}
+</style>
+<script id="mistake-book-js">
+(function(){
+'use strict';
+var W=window,D=document,$=function(i){return D.getElementById(i)},F={st:'open',src:'All',q:'',sort:'new'},open={},P=null,undo=null;
+var WAIT=[0,1,3,7],WHY=['Concept gap','Silly slip','Guessed','Ran out of time'];
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return'&#'+c.charCodeAt(0)+';'})}
+function get(k,d){try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}}
+function key(){return'mb_'+(W.loggedInMobile||'me')}
+function load(){return get(key(),{it:{},done:{},gone:{}})}
+function store(b){try{localStorage.setItem(key(),JSON.stringify(b))}catch(e){if(W.showToast)W.showToast('Storage full','Remove some mastered questions','info')}}
+function id(q){return String(q).toLowerCase().replace(/\s+/g,' ').trim().slice(0,300)}
+function mastered(x){return x.box>=4}
+function due(x){return!mastered(x)&&x.due<=Date.now()}
+function mark(x,ok){x.box=ok?Math.min(4,x.box+1):0;x[ok?'right':'wrong']++;x.due=Date.now()+(ok?WAIT[Math.min(3,x.box)]*864e5:0)}
+/* one answered question. ok = answered correctly; only wrong ones create a new entry */
+function add(b,o,ok,t,live){
+  var k=id(o.q),x=b.it[k];if(!k||(b.gone[k]>=t))return;
+  if(!x){if(ok)return;b.it[k]={q:o.q,o:o.o||null,a:o.a,e:o.e||'',p:o.p,src:o.src,ex:o.ex,d:t,wrong:1,right:0,box:0,due:0};return}
+  if(!x.o&&o.o){x.o=o.o;x.a=o.a;x.p=o.p}
+  if(live||t>x.d+12e4){mark(x,ok);x.d=t;if(!ok)x.p=o.p}
+}
+/* older attempts: Firebase results + Nova Test history */
+function sync(){
+  var b=load(),list=[];
+  (W.resultsDB||[]).forEach(function(r){if(r.mobile!==W.loggedInMobile||!r.aiFeedback||!r.aiFeedback.questions)return;list.push({t:+r.timestamp||1,k:'r'+r.examId+'_'+r.timestamp,r:r})});
+  get('nq_hist',[]).forEach(function(h){if(h.qs&&h.pk)list.push({t:h.d,k:'n'+h.d,h:h})});
+  list.sort(function(a,c){return a.t-c.t}).forEach(function(v){
+    if(b.done[v.k])return;b.done[v.k]=1;
+    if(v.h)v.h.qs.forEach(function(q,i){add(b,{q:q.q,o:q.o,a:q.a,e:q.e,p:v.h.pk[i],src:'Nova Test',ex:v.h.t},v.h.pk[i]===q.a,v.t)});
+    else v.r.aiFeedback.questions.forEach(function(q){
+      var why=String(q.whyItIsWrong||''),m=why.match(/correct answer is:?\s*([\s\S]+)$/i),quiz=v.r.examType==='quiz';
+      var ok=q.status==='Correct'||(q.maxMarks>0&&q.marksGiven>=q.maxMarks);
+      add(b,{q:String(q.questionNumber||'').replace(/^Q\s*\d+\s*[:.)-]\s*/i,''),ans:1,a:null,e:[m?'Correct answer: '+m[1]:why,q.correctSolution].filter(Boolean).join('\n\n'),src:/^Nova Test/.test(v.r.examName)?'Nova Test':quiz?((W.examsDB||[]).some(function(z){return z.id===v.r.examId})?'Mock test':'Nova quiz'):'Written exam',ex:v.r.examName||'Exam'},ok,v.t)
+    });
+  });
+  get('nq_saved',[]).forEach(function(q){var k=id(q.q);if(b.done['s'+k])return;b.done['s'+k]=1;if(!b.it[k])b.it[k]={q:q.q,o:q.o,a:q.a,e:q.e,src:'Nova Test',ex:'Saved',d:Date.now(),wrong:0,right:0,box:0,due:0};b.it[k].sv=1});
+  store(b);return b;
+}
+/* live capture from every quiz that uses the exam screen */
+function hook(){
+  var o=W.submitAutoQuiz;if(!o)return false;
+  var w=function(){
+    var was=W.quizSubmitted,ex=W.activeExamIdForQuiz,data=W.activeQuizData,p=o.apply(this,arguments);
+    try{if(!was&&W.quizSubmitted){
+      var t=String(W.activeQuizTitle||'Quiz'),b=load(),now=Date.now();
+      var src=/^Nova Test/.test(t)?'Nova Test':(W.examsDB||[]).some(function(z){return z.id===ex})?'Mock test':data.__mbs||'Nova quiz';
+      data.forEach(function(q,i){var s=W.quizState[i]?W.quizState[i].selectedIndex:-1;add(b,{q:q.question,o:(q.options||[]).map(String),a:q.correctIndex,e:q.explanation,p:s,src:src,ex:t},s===q.correctIndex,now,true)});
+      var mine=/^Mistake Test/.test(t);
+      store(b);
+      var fb=$('btn-quiz-final-submit');
+      if(mine&&fb){fb.innerHTML='Back to mistake book';fb.onclick=function(){W.closeQuizModal();render()}}
+    }}catch(e){console.warn('[mistake book]',e)}
+    return p;
+  };
+  w.__nq=o.__nq;W.submitAutoQuiz=w;
+  [['fetchMultiImageQuizFromGemini',function(){return'PDF quiz'}],['fetchQuizFromGemini',function(a){return a[2]?'Image quiz':'Nova chat'}]].forEach(function(n){
+    var f=W[n[0]];if(!f)return;
+    W[n[0]]=function(){var a=arguments,s=n[1](a),r=W.renderQuizModal;
+      W.renderQuizModal=function(){if(W.activeQuizData)W.activeQuizData.__mbs=s;W.renderQuizModal=r;return r.apply(this,arguments)};
+      return f.apply(this,a)};
+  });
+  return true;
+}
+function btn(a,v,label,c,off){return'<button type="button" class="'+(c||'mb-b')+'" data-mb="'+a+'" data-v="'+esc(v)+'"'+(off?' disabled':'')+'>'+label+'</button>'}
+function all(b){return Object.keys(b.it).map(function(k){var x=b.it[k];x.k=k;return x})}
+function shown(b){
+  var f=F.q.toLowerCase();
+  return all(b).filter(function(x){return(F.st==='open'?!mastered(x):F.st==='due'?due(x):F.st==='saved'?x.sv:mastered(x))&&(F.src==='All'||x.src===F.src)&&(!f||(x.q+' '+x.ex+' '+(x.note||'')).toLowerCase().indexOf(f)>-1)})
+    .sort(function(a,c){return F.sort==='hard'?c.wrong-a.wrong:c.d-a.d});
+}
+function opts(x,pick,hide){return(x.o||[]).map(function(o,j){var c=hide?'':j===x.a?'c':j===pick?'w':'';return'<div class="mb-o '+c+'"><b>'+'ABCDEFGH'[j]+'</b><span>'+esc(o)+(c==='w'?' (your answer)':c?' (correct)':'')+'</span></div>'}).join('')}
+function card(x){
+  var up=open[x.k];
+  return'<article class="mb-c"><div class="mb-meta"><span>'+esc(x.src)+', '+esc(x.ex)+'</span>'+(x.wrong>1?'<span>Missed '+x.wrong+'×</span>':'')+'</div><p>'+esc(x.q)+'</p>'
+  +(up?opts(x,x.p)+(x.e?'<div class="mb-ex">'+esc(x.e)+'</div>':''):'')
+  +'<div class="mb-row">'+btn('show',x.k,up?'Hide answer':'Show answer','mb-b p')+btn('save',x.k,'<i class="fa-'+(x.sv?'solid':'regular')+' fa-bookmark" aria-label="Save"></i>','mb-b'+(x.sv?' on':''))+btn('ask',x.k,'Ask Nova')
+  +(up?btn('master',x.k,mastered(x)?'Reopen':'Mastered')+btn('del',x.k,'<i class="fa-regular fa-trash-can" aria-label="Remove"></i>'):'')+'</div></article>';
+}
+function list(b){var s=shown(b),n=F.max||24;return s.slice(0,n).map(card).join('')+(s.length>n?'<div class="mb-e">'+btn('more',0,'Show more')+'</div>':'')||'<div class="mb-e">'+(F.q?'Nothing matches your search.':F.st==='saved'?'Tap the bookmark on a question to save it.':F.st==='done'?'Answer a question correctly 4 times to master it.':'No mistakes here. Wrong and skipped answers from your tests appear automatically.')+'</div>'}
+var T=get('mb_test',{from:'open',n:10,t:60}),SH=null;
+function pick(from){return all(load()).filter(function(x){return from==='saved'?x.sv:from==='done'?mastered(x):!mastered(x)})}
+function pool(){return pick(T.from).filter(function(x){return x.o&&x.o.length&&x.a!=null})}
+function shuffle(l){for(var i=l.length-1;i>0;i--){var j=Math.random()*(i+1)|0,t=l[i];l[i]=l[j];l[j]=t}return l}
+function takeTest(){
+  var l=shuffle(pool());if(!l.length||!W.renderQuizModal)return;
+  var d=l.slice(0,T.n||100).map(function(x){return{question:x.q,options:x.o.slice(),correctIndex:x.a,explanation:x.e}}),sec=d.length*T.t;
+  W.activeQuizData=d;W.activeExamIdForQuiz=null;W.activeQuizTitle='Mistake Test: '+{open:'My mistakes',saved:'Saved questions',done:'Mastered'}[T.from];W.quizTimeRemaining=sec;W.renderQuizModal();
+  W.__nqDur=Math.ceil(sec/60);W.quizTimeRemaining=sec;if(W.updateQuizTimerUI)W.updateQuizTimerUI();
+}
+function seg(k,cur,v){return'<div class="mb-seg">'+v.map(function(z){return btn(k,z[0],z[1],String(cur)===String(z[0])?'on':' ')}).join('')+'</div>'}
+function push(){try{history.pushState({mb:1},'',location.href)}catch(e){}}
+function sheet(){
+  if(!SH){SH=D.createElement('div');SH.className='mbs';SH.addEventListener('click',click);$('exams-view').appendChild(SH);push()}
+  var n=pool().length,q=Math.min(T.n||100,n);
+  SH.innerHTML='<div role="dialog" aria-modal="true" aria-label="Take a test"><h4>Take a test</h4><label>Questions from</label>'+seg('tfrom',T.from,[['open','To fix'],['saved','Saved'],['done','Mastered']])
+  +'<label>Number of questions</label>'+seg('tn',T.n,[[10,'10'],[20,'20'],[40,'40'],[0,'All']])+'<label>Time per question</label>'+seg('tt',T.t,[[30,'30 sec'],[60,'1 min'],[120,'2 min']])
+  +btn('test',0,n?'Start test ('+q+' questions, '+Math.ceil(q*T.t/60)+' min)':'No questions to test here','mb-go',!n)+btn('cancel',0,'Cancel','mb-alt')+'</div>';
+}
+function render(){
+  var el=$('ex2-p-book');if(!el)return;var b=load(),a=all(b),m=a.filter(mastered).length,o=a.length-m,srcs=['All'];
+  a.forEach(function(x){if(srcs.indexOf(x.src)<0)srcs.push(x.src)});
+  if(srcs.indexOf(F.src)<0)F.src='All';
+  el.innerHTML='<div class="mb"><div class="mb-top"><div><h3>'+(o?o+' mistake'+(o>1?'s':'')+' to fix':'No mistakes to fix')+'</h3><p>'+m+' mastered out of '+a.length+'</p><div class="mb-bar"><i style="width:'+(a.length?m/a.length*100:0)+'%"></i></div></div>'
+  +'<div class="mb-act">'+btn('open',0,'<i class="fa-solid fa-stopwatch"></i> Take a test','mb-go',!a.some(function(x){return x.o}))+btn('practise',0,'Practise','mb-alt',!pick(F.st).length)+'</div></div>'
+  +seg('st',F.st,[['open','To fix '+o],['saved','Saved '+a.filter(function(x){return x.sv}).length],['done','Mastered '+m]])
+  +(a.length?'<div class="mb-find"><input class="mb-in" type="search" id="mb-find" placeholder="Search questions" aria-label="Search questions" value="'+esc(F.q)+'">'+(srcs.length>2?'<select class="mb-in" id="mb-src" aria-label="Source">'+srcs.map(function(z){return'<option value="'+esc(z)+'"'+(z===F.src?' selected':'')+'>'+(z==='All'?'All sources':esc(z))+'</option>'}).join('')+'</select>':'')+'</div>':'')
+  +(undo?'<div class="mb-row">'+btn('undo',0,'Undo remove')+'</div>':'')+'<div class="mb-list" id="mb-list">'+list(b)+'</div></div>';
+}
+/* practise: instant answers, never changes exam scores */
+function start(items){
+  if(!items.length||P)return;var el=D.createElement('div');el.className='mbp';$('exams-view').appendChild(el);el.addEventListener('click',click);
+  P={l:shuffle(items.slice()).slice(0,30),i:0,ok:0,pick:null,el:el};push();paint();
+}
+function paint(){
+  var x=P.l[P.i],n=P.l.length,done=P.pick!==null,h;
+  if(!x)h='<div class="mb-e"><h3 style="font-size:26px;margin:0 0 12px">'+P.ok+' of '+n+' correct</h3>'+btn('exit',0,'Done','mb-go')+'</div>';
+  else h='<div class="mb-c"><div class="mb-meta"><span>'+esc(x.src)+', '+esc(x.ex)+'</span></div><p>'+esc(x.q)+'</p>'
+    +(x.o?(done?opts(x,P.pick):x.o.map(function(o,j){return btn('ans',j,'<b>'+'ABCDEFGH'[j]+'</b><span>'+esc(o)+'</span>','mb-o')}).join('')):'')
+    +(done&&x.e?'<div class="mb-ex">'+esc(x.e)+'</div>':'')+'<div class="mb-row">'
+    +(x.o?(done?btn('next',0,'Next question','mb-go'):''):done?btn('self',1,'I got it','mb-go')+btn('self',0,'Missed it'):btn('ans',0,'Show answer','mb-go'))+'</div></div>';
+  P.el.innerHTML='<div class="mbp-h">'+btn('exit',0,'<i class="fa-solid fa-xmark" aria-label="Close"></i>',' ')+'<div><i style="width:'+P.i/n*100+'%"></i></div><span>'+Math.min(P.i+1,n)+'/'+n+'</span></div><div class="mbp-s"><div>'+h+'</div></div>';
+}
+function grade(ok){var b=load(),x=b.it[P.l[P.i].k];if(x){mark(x,ok);store(b)}if(ok)P.ok++}
+function end(){if(SH){SH.remove();SH=null}if(P){P.el.remove();P=null;render()}}
+function back(){if(history.state&&history.state.mb)history.back();else end()}
+function click(e){
+  if(SH&&e.target===SH)return back();
+  var t=e.target.closest('[data-mb]');if(!t)return;var a=t.getAttribute('data-mb'),v=t.getAttribute('data-v');
+  if(P){
+    if(a==='exit')return back();
+    if(a==='ans'){P.pick=+v;if(P.l[P.i].o)grade(+v===P.l[P.i].a)}
+    if(a==='self')grade(v==='1');
+    if(a==='self'||a==='next'){P.i++;P.pick=null}
+    return paint();
+  }
+  if(SH){
+    if(a==='cancel')return back();
+    if(a==='test'){back();return setTimeout(takeTest,150)}
+    if(a==='tfrom')T.from=v;if(a==='tn')T.n=+v;if(a==='tt')T.t=+v;
+    try{localStorage.setItem('mb_test',JSON.stringify(T))}catch(x){}
+    return sheet();
+  }
+  var b=load(),it=b.it[v];
+  if(a==='open'){T.from=F.st;return sheet()}
+  if(a==='practise')return start(pick(F.st).sort(function(p,q){return p.due-q.due||q.wrong-p.wrong}));
+  if(a==='st'){F.st=v;F.max=24}
+  if(a==='more')F.max=(F.max||24)+24;
+  if(a==='show')open[v]=!open[v];
+  if(a==='save'&&it)it.sv=it.sv?0:1;
+  if(a==='master'&&it){it.box=mastered(it)?0:4;it.due=0}
+  if(a==='del'&&it){undo={k:v,x:it};b.gone[v]=Date.now();delete b.it[v]}
+  if(a==='undo'&&undo){b.it[undo.k]=undo.x;delete b.gone[undo.k];undo=null}
+  if(a==='ask'&&it){if(!W.openNovaChat||!W.sendQuickNovaPrompt)return;var msg='Explain my mistake step by step, then give one similar practice question.\n'+it.q+(it.o?'\nOptions: '+it.o.join(', ')+'\nCorrect answer: '+it.o[it.a]+(it.p>=0?'\nI chose: '+it.o[it.p]:''):'\n'+it.e);return Promise.resolve(W.openNovaChat()).then(function(){W.sendQuickNovaPrompt(msg)})}
+  store(b);render();
+}
+var el=$('ex2-p-book');
+if(el){
+  el.addEventListener('click',click);
+  el.addEventListener('input',function(e){if(e.target.id==='mb-find'||e.target.id==='mb-src'){F[e.target.id==='mb-src'?'src':'q']=e.target.value;$('mb-list').innerHTML=list(load())}var k=e.target.getAttribute('data-note');if(k){var b=load();if(b.it[k]){b.it[k].note=e.target.value;store(b)}}});
+}
+W.mbOpen=function(){try{sync()}catch(e){console.warn('[mistake book]',e)}render()};
+W.addEventListener('popstate',end);
+W.addEventListener('hashchange',end);
+var tries=0,tm=setInterval(function(){if(hook()||++tries>120)clearInterval(tm)},500);
+})();
+</script>
+<style id="dm-kb-room-end">
+html body #motivation-view #dm-modal .dm-sheet{max-height:calc(100% - max(env(safe-area-inset-top,0px),10px))!important;min-height:0}
+#dm-modal .dm-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-padding:16px 0}
+#dm-modal .dm-top,#dm-modal .dm-foot{flex:none}
+html:is(.kb-open,.exk-on,.dm-kb) #dm-modal{align-items:flex-end}
+html:is(.kb-open,.exk-on,.dm-kb) #dm-modal .dm-top{padding:8px 14px}
+html:is(.kb-open,.exk-on,.dm-kb) #dm-modal :is(.dm-top-ic,.dm-top-t p,.dm-foot2){display:none}
+html:is(.kb-open,.exk-on,.dm-kb) #dm-modal .dm-foot{padding-top:8px;padding-bottom:8px}
+.rme{background:linear-gradient(135deg,#064e3b,#047857);color:#fff;border-radius:22px;padding:16px;box-shadow:0 10px 24px -14px #064e3b}
+.rme-top{display:flex;gap:12px;align-items:center}.rme-top>div{min-width:0}
+.rme-ic{flex:none;width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:#ffffff24;font-size:18px}
+.rme b{display:block;font-size:17px;font-weight:800;line-height:1.2}.rme p{margin:3px 0 0;font-size:12px;line-height:1.45;color:#d1fae5}
+.rme-n{display:flex;justify-content:space-between;margin-top:14px;font-size:12px;font-weight:700}
+.rme-bar{height:7px;margin-top:6px;border-radius:9px;background:#ffffff2e;overflow:hidden}.rme-bar i{display:block;height:100%;background:#6ee7b7}
+.rme-btn{width:100%;margin-top:14px;border:0;border-radius:14px;padding:13px;background:#fff;color:#065f46;font-size:14px;font-weight:800}
+</style>
+<script id="dm-kb-js">
+/* phone keyboard (no app keyboard): keep the motivation sheet inside the visible area */
+(function(){
+  var vv=window.visualViewport,m=document.getElementById('dm-modal');if(!m)return;
+  function fit(){
+    var R=document.documentElement,gap=vv&&!R.classList.contains('exk-on')&&!R.classList.contains('kb-open')?window.innerHeight-vv.height-vv.offsetTop:0,on=gap>130&&!m.classList.contains('hidden');
+    R.classList.toggle('dm-kb',on);m.style.bottom=on?gap+'px':'';
+  }
+  if(vv){vv.addEventListener('resize',fit);vv.addEventListener('scroll',fit)}
+  m.addEventListener('focusin',function(e){setTimeout(function(){fit();var v=document.getElementById('motivation-view');if(v)v.scrollTop=0;if(e.target.scrollIntoView)e.target.scrollIntoView({block:'nearest'})},320)});
+  m.addEventListener('focusout',function(){setTimeout(fit,200)});
+})();
+</script>
+<script id="two-step-scroll">
+/* Every collapsible header: the 1st scroll only hides the header, the 2nd scrolls the content. At the top, scroll down once to bring the header back. */
+(function () {
+  var D = document;
+  var C = [['#ex2-scroll', '#exams-view .ex2-hd', 'ex2-folded'], ['#video-hub-view .vx-scroll', '#video-hub-view .dk-hdr', 'dk-folded'],
+    ['#tg-lectures-view .vx-scroll', '#mc-tabs', 'mc-hide'], ['#db-list', '#doubt-board-view', 'db-fold'], ['#ch-body', '#ch-hero', 'col', 640],
+    ['#nr-root', '#nova-research-view .nv-hd', 'nr-fold'], ['#syllabus-view .tp2-hero + *'], ['#weekly-targets-view .wtc-sc'], ['#target-calc-view .wtc-sc']];
+  function find(t) {
+    if (!t || !t.closest) return null;
+    for (var i = 0; i < C.length; i++) {
+      var c = C[i], sc = t.closest(c[0]); if (!sc) continue;
+      if (c[3] && window.innerWidth >= c[3]) return null;
+      var api = sc.__ts;
+      if (!api && c[1]) api = (function (el, k) { return el && { folded: function () { return el.classList.contains(k); }, fold: function (on) { el.classList.toggle(k, on); } }; })(D.querySelector(c[1]), c[2]);
+      if (!api) return null;
+      for (var n = t; n && n !== sc; n = n.parentElement) {   /* leave inner scroll boxes and text fields alone */
+        if (/^(TEXTAREA|INPUT|SELECT)$/.test(n.tagName)) return null;
+        if (n.scrollHeight > n.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(n).overflowY)) return null;
+      }
+      return { sc: sc, api: api };
+    }
+    return null;
+  }
+  function want(g, down) {
+    var sc = g.sc, a = g.api;
+    if (down) return !a.folded() && sc.scrollHeight - sc.clientHeight > (a.min ? a.min() : 4);
+    return a.folded() && sc.scrollTop <= (a.top ? a.top() : 1);
+  }
+  function stop(e) { if (e.cancelable) e.preventDefault(); e.stopPropagation(); }
+  var g = null, x0 = 0, y0 = 0, used = false, lock = null, timer = 0;
+  window.addEventListener('touchstart', function (e) {
+    used = false; g = e.touches.length === 1 ? find(e.target) : null;
+    if (g) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }
+  }, { passive: true, capture: true });
+  window.addEventListener('touchmove', function (e) {
+    if (!g || e.touches.length !== 1) return;
+    if (used) return stop(e);
+    var dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
+    if (!dy || Math.abs(dx) > Math.abs(dy) || !want(g, dy < 0)) return;
+    stop(e);
+    if (Math.abs(dy) > 14) { used = true; g.api.fold(dy < 0); }
+  }, { passive: false, capture: true });
+  window.addEventListener('wheel', function (e) {
+    var w = find(e.target); if (!w || Math.abs(e.deltaY) < 1) return;
+    if (lock !== w.sc) { if (!want(w, e.deltaY > 0)) return; w.api.fold(e.deltaY > 0); lock = w.sc; }
+    stop(e); clearTimeout(timer); timer = setTimeout(function () { lock = null; }, 250);
+  }, { passive: false, capture: true });
 })();
 </script>
 </body>
