@@ -15,6 +15,7 @@ Rules when editing:
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
 Change 2026-12-11 (bf): (1) My Classes tab switcher (My Batches / Feed) is now in capital letters. (2) Telegram My Batches cards show the channel's own photo (functions dpIc / dpFill, cached photo shows at once; a letter on a coloured circle when the channel has no photo) instead of the Telegram logo. (3) Telegram login card: glow (box-shadow) removed. (4) Fitness Monitor > Health: the Sync button is gone; the Health tab now syncs by itself about every minute while it is open (setInterval in script fitness-health) and the "Synced ... ago" text stays fresh. Style tg-fix-2026 at the end of the file.
+Change 2026-12-12 (bv): (1) DISCUS SEND IS INSTANT. sendChatMessage no longer waits for the server: the text box and reply bar clear at once, dbSendChat draws the bubble first (small clock tick, window.__chatPending) and writes to the database behind it (clock becomes a check tick when the server has it; if the write fails the bubble is removed and the text is given back). The 300 ms wait before scrolling is gone (next frame, smooth glide, instant on open; a reader who scrolled far up is not pulled down by other people's messages, own messages always scroll). renderChat rebuilds a message's ticks only when its read list changed. saveMessageToLocal is debounced and capped (last 40) - it used to rewrite an ever-growing list twice per send. The Send button keeps the keyboard open (onmousedown preventDefault). Bubble pop-in .24 s. Style chat-smooth-2026. (2) RUNNERS BOARD: new board on top of Fitness Monitor > Runners (slot #rmb-slot inside rmFeedShow, mounted by window.rmbMount, style rm-board-2026, script rm-board-js at the end of the file). Week / Month / All time switch, YOUR RANK card (rank, km, runs, avg pace, next rank type), top 3 podium, ranked list with km bars, and rank types ROOKIE / PACER / STRIDER / RACER / ELITE / LEGEND by distance. Data = window.fitnessDB (club's newest 200 runs, same source as the Leaderboard Fitness tab; a note shows when that limit cuts the period). Root has data-dm-keep so the Runners tab colour inversion leaves its true colours.
 Change 2026-12-12 (bu): WALLET TEST REMOVED. The temporary 'Connection check' popup (window.__exNetTest, shown once a day in the app 45 s after login) is removed completely, and with it its test 13 'Test wallet notification' push. No change to coin rules, wPush or flushPush (real coin pushes still work as before).
 Change 2026-12-12 (bt): (1) DOWNLOADS SCREEN redesigned (function dlPaint, style tgd-css in tgDownloads): header like My Classes (back circle, centred sporty title, delete-all circle), a red summary card (total size, saved count, running count), All / Batch / Feed filter chips (only when both kinds exist), lectures grouped by channel with a coloured play tile, Batch / Feed badge, size and length, running downloads with a gradient bar, nicer empty state, rows animate in once when the screen opens. Swipe left to delete and tap to play are unchanged. BACK FIXED: the screen now pushes one history entry (state tgdl), so the phone back button / back swipe and the arrow close it (before, the phone back changed the page under the screen and left it stuck on top). (2) PLAYERS: style pl-gap-2026 at the end of the file: the Telegram and Drive / YouTube player screens no longer leave a blank strip above the bottom bar (bar gap moved from the scroller to the Up next panel / last block). (3) RUN POSTS (profile + Fitness Monitor Feed): 9 posts per page and infinite scroll (function feedMoreBtn uses an IntersectionObserver marker; the Show more button stays only as a fallback for browsers without it).
 Change 2026-12-12 (bs): (1) RUN CARD v2 (function drawCard in the RUN CARD script): poster layout 1080x1920 with a brand pill, date and runner name on top, the route on a faint map grid panel (photo mode: route straight on the photo), a very large condensed distance (Barlow Condensed italic, shrinks to fit) with KM, optional heart-rate pill, and a glass stat panel (Time / Pace / Calories with colour bars). Same inputs, same preview / download / share code. (2) LEADERBOARD TITLE: font Bungee (Google Fonts link + style lb-title-2026 at the end of the file); the letters drop in each time the screen opens (script lb-title-js) and a gold sheen runs across the text.
@@ -6963,10 +6964,21 @@ window.rtSayStop=function(){live.slice().forEach(function(s){try{s.stop();}catch
                 window.cachedMessages = window.cachedMessages || [];
 
                 window.saveMessageToLocal = function (message) {
+                    // light + debounced: keeps only the last 40 small messages. (The old version re-read and re-wrote an ever-growing
+                    // list, base64 voice notes included, on every send = a visible stall on the send button.)
                     try {
-                        const cached = JSON.parse(localStorage.getItem('discusMessages') || '[]');
-                        cached.push(message);
-                        localStorage.setItem('discusMessages', JSON.stringify(cached));
+                        const m = Object.assign({}, message);
+                        if (m.audioUrl && String(m.audioUrl).length > 500) m.audioUrl = '';
+                        (window.__dcQ = window.__dcQ || []).push(m);
+                        clearTimeout(window.__dcT);
+                        window.__dcT = setTimeout(function () {
+                            try {
+                                let cached = JSON.parse(localStorage.getItem('discusMessages') || '[]');
+                                if (!Array.isArray(cached)) cached = [];
+                                cached = cached.concat(window.__dcQ.splice(0)).slice(-40);
+                                localStorage.setItem('discusMessages', JSON.stringify(cached));
+                            } catch (e) { }
+                        }, 1500);
                     } catch (e) {
                         console.error('Error saving message to localStorage:', e);
                     }
@@ -7142,7 +7154,7 @@ window.rtSayStop=function(){live.slice().forEach(function(s){try{s.stop();}catch
                         class="w-9 h-9 sm:w-11 sm:h-11 bg-[#128C7E] text-white rounded-full flex items-center justify-center hover:bg-[#075E54] active:scale-95 transition-all shadow-sm shrink-0 mb-0.5">
                         <i class="fa-solid fa-microphone text-[13px] sm:text-[15px]"></i>
                     </button>
-                    <button type="submit" id="send-text-btn"
+                    <button type="submit" id="send-text-btn" onmousedown="event.preventDefault()"
                         class="hidden w-9 h-9 sm:w-11 sm:h-11 bg-[#128C7E] text-white rounded-full flex items-center justify-center hover:bg-[#075E54] active:scale-95 transition-all shadow-sm shrink-0 mb-0.5">
                         <i class="fa-solid fa-paper-plane text-[13px] sm:text-[15px] ml-[-1px] sm:ml-[-2px]"></i>
                     </button>
@@ -14301,29 +14313,32 @@ setInterval(() => { attach(); tiles(); }, 1500);
                 } catch (e) { console.error(e); hideLoader(); window.showCustomAlert("Notice", "Failed to upload images.", "info"); }
             }
 
-            window.sendChatMessage = async function () {
+            window.sendChatMessage = function () {
                 const input = document.getElementById('chat-input');
                 window.closeChatAttachMenu();
                 const text = input.value.trim();
-                if (!text) return;
+                if (!text) return Promise.resolve();
 
+                // clear the box and the reply bar AT ONCE: the bubble is drawn before the network answers (see dbSendChat)
                 input.value = '';
                 input.style.height = 'auto';
                 toggleSendButton();
 
-                const senderName = window.currentRole === 'student' ? window.studentsDB.find(s => s.mobile === window.loggedInMobile).name : 'EXAMA';
+                const me = window.currentRole === 'student' ? (window.studentsDB.find(s => s.mobile === window.loggedInMobile) || {}).name : 'EXAMA';
+                const senderName = me || 'Student';
                 const msgObj = { text, mobile: window.loggedInMobile, name: senderName, timestamp: Date.now(), replyTo: window.replyingTo ? window.replyingTo : null };
-
-                // FIX: Save to localStorage for page refresh persistence
-                window.saveMessageToLocal({ ...msgObj, isOwn: true });
-
-                // Send to Firebase - will update local chatDB and call renderChat() for immediate UI update
-                await window.dbSendChat(msgObj);
-                sendOneSignalPush(`${senderName} in Discus`, text, null, {
-                    category: 'discus'
-                });
-                window.markChatAsRead();
                 cancelChatReply();
+
+                return Promise.resolve(window.dbSendChat(msgObj)).then(() => {
+                    sendOneSignalPush(`${senderName} in Discus`, text, null, {
+                        category: 'discus'
+                    });
+                    window.markChatAsRead();
+                }).catch(err => {
+                    console.warn('Discus send failed:', err);
+                    if (!input.value) { input.value = text; toggleSendButton(); }      // give the text back so nothing is lost
+                    try { window.showToast('Message not sent', 'Check your connection and try again.', 'info'); } catch (e) { }
+                });
             }
 
             // --- PEER EVALUATION AUDIO ENGINE ---
@@ -14448,7 +14463,12 @@ setInterval(() => { attach(); tiles(); }, 1500);
                 const now = Date.now();
                 if (window.updateChatHeaderStatus) window.updateChatHeaderStatus();
 
-                let shouldScroll = false;
+                let shouldScroll = false, newOwn = false;
+                // scroll state BEFORE anything is appended (so a tall new bubble cannot fake "the reader scrolled up")
+                const wasEmpty = !list.querySelector('[id^="chat-msg-"]');
+                const gapBefore = list.scrollHeight - list.scrollTop - list.clientHeight;
+                const reading = !wasEmpty && list.clientHeight > 0 && gapBefore > 400 && (Date.now() - (list.__lr || 0) < 10000);
+                list.__lr = Date.now();
 
                 // 1. MERGE OLD AND NEW MESSAGES
                 const allMessagesMap = new Map();
@@ -14509,12 +14529,16 @@ setInterval(() => { attach(); tiles(); }, 1500);
 
                     // --- 1. INSTAGRAM STYLE DP READ RECEIPTS ---
                     let ticksHTML = '';
-                    if (isMe) {
+                    // ticks are only rebuilt when this message's read list (or sending state) really changed
+                    const __pend = !!(window.__chatPending && window.__chatPending.has(msg.id));
+                    const __rbSig = isMe ? ((msg.readBy || []).join(',') + (__pend ? '|p' : '')) : '';
+                    const __needTicks = isMe && (!wrapper || wrapper.__rb !== __rbSig);
+                    if (__needTicks) {
                         // Hide Admin DP in ticks: Only include readers who exist in the studentsDB
                         const validReaders = (msg.readBy || []).filter(m => m !== window.loggedInMobile && window.studentsDB.some(s => s.mobile === m));
 
                         if (validReaders.length === 0) {
-                            ticksHTML = `<i class="fa-solid fa-check text-gray-400 text-[9px] sm:text-[10px] ml-1.5 opacity-70"></i>`;
+                            ticksHTML = __pend ? `<i class="fa-regular fa-clock text-gray-400 text-[9px] sm:text-[10px] ml-1.5 opacity-70"></i>` : `<i class="fa-solid fa-check text-gray-400 text-[9px] sm:text-[10px] ml-1.5 opacity-70"></i>`;
                         } else {
                             ticksHTML = `<div class="flex items-center ml-2 -space-x-1.5 opacity-90 hover:opacity-100 transition-opacity cursor-pointer" onclick="window.showChatInfoModal('${msg.id}', 'readBy')">`;
                             validReaders.slice(0, 3).forEach(readerMob => {
@@ -14531,7 +14555,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
                     }
 
                     if (!wrapper) {
-                        shouldScroll = true;
+                        shouldScroll = true; if (isMe) newOwn = true;
 
                         let replyHtml = ''; if (msg.replyTo) { replyHtml = `<div class="bg-black/5 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md sm:rounded-lg mb-1 sm:mb-1.5 text-[9px] sm:text-[11px] border-l-4 border-indigo-500 truncate opacity-90 cursor-pointer break-words"><span class="font-black text-indigo-700">${msg.replyTo.name}</span><br><span class="text-gray-600 font-medium">${msg.replyTo.text || 'Voice/Media'}</span></div>`; }
 
@@ -14891,12 +14915,14 @@ ${textContent ? `
 
     ${isMe ? `<img src="${msgDp}" class="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover shadow-sm shrink-0 border border-[#d9fdd3] cursor-pointer z-10">` : ''}
 </div>`;
+                        wrapper.__rb = __rbSig;
                         list.appendChild(wrapper);
                     } else {
-                        if (isMe) {
+                        if (__needTicks) {
                             const ticksEl = document.getElementById(`ticks-${msg.id}`);
                             if (ticksEl) {
                                 ticksEl.innerHTML = ticksHTML;
+                                wrapper.__rb = __rbSig;
                             }
                         }
                         if (msg.poll && window.chatPollRefresh) window.chatPollRefresh(msg.id);
@@ -14914,10 +14940,13 @@ ${textContent ? `
                 });
 
                 // 6. SCROLL TO BOTTOM IF NEW MESSAGE ARRIVED
-                if (shouldScroll && !window.isLoadingOlderChat) {
-                    setTimeout(() => {
-                        list.scrollTop = list.scrollHeight;
-                    }, 300);
+                // (was a fixed 300 ms wait = the "lag" after Send). Now: next frame, smooth glide; instant when the chat was just opened.
+                // A reader who scrolled far up is not yanked down by other people's messages; your own message always scrolls.
+                if (shouldScroll && !window.isLoadingOlderChat && (newOwn || !reading)) {
+                    requestAnimationFrame(() => {
+                        list.scrollTo({ top: list.scrollHeight, behavior: wasEmpty ? 'auto' : 'smooth' });
+                    });
+                    if (wasEmpty) setTimeout(() => { list.scrollTop = list.scrollHeight; }, 320);   // pictures that finish loading later
                 }
             }
 
@@ -20064,13 +20093,26 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     const chatPath = window.isGlobalTestMode ? 'test_chat' : 'chat';
                     const chatRef = ref(window.rtdb, chatPath);
                     const newRef = push(chatRef);
-                    await set(newRef, obj);
-                    // FIX: Also update local chatDB so renderChat() shows it immediately
-                    window.chatDB.push({ id: newRef.key || Math.random().toString(), ...obj });
+                    const id = newRef.key || Math.random().toString();
+                    // OPTIMISTIC SEND: the bubble is on screen now (small clock tick); the network write carries on behind it
+                    window.__chatPending = window.__chatPending || new Set();
+                    window.__chatPending.add(id);
+                    window.chatDB.push({ id, ...obj });
                     renderChat();
                     updateChatUnreadCount();
-                    // Cache locally for page refresh persistence
-                    window.saveMessageToLocal({ ...obj, isOwn: true });
+                    try {
+                        await set(newRef, obj);
+                    } catch (err) {
+                        window.__chatPending.delete(id);
+                        window.chatDB = window.chatDB.filter(c => c.id !== id);
+                        renderChat();
+                        throw err;
+                    }
+                    window.__chatPending.delete(id);
+                    // server has it: clock tick -> single check tick (nothing else is redrawn)
+                    const w = document.getElementById(`chat-msg-${id}`), tk = document.getElementById(`ticks-${id}`);
+                    if (w && tk && w.__rb === '|p') { tk.innerHTML = `<i class="fa-solid fa-check text-gray-400 text-[9px] sm:text-[10px] ml-1.5 opacity-70"></i>`; w.__rb = ''; }
+                    window.saveMessageToLocal({ ...obj, id, isOwn: true });
                 } else {
                     window.chatDB.push({ id: Math.random().toString(), ...obj }); renderChat(); updateChatUnreadCount();
                 }
@@ -25791,9 +25833,10 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
                 const pane = document.getElementById('rm-feed'); if (!pane) return;
                 mpfCss(); feedStart(); feedRunsStart('monitor');
                 const st = FH.monitor.st(), keep = st.scroll || 0;
-                pane.innerHTML = '<div class="mpf-wrap"><div id="rmf-note"></div><button type="button" id="rmf-new" class="mpf-newpill" onclick="rmfRefresh()" style="display:none">' + ico('arrowup', 14) + 'New runs</button><div id="rmf-list" class="mpf-grid"></div><div id="rmf-more"></div></div>';
+                pane.innerHTML = '<div id="rmb-slot"></div><div class="mpf-wrap"><div id="rmf-note"></div><button type="button" id="rmf-new" class="mpf-newpill" onclick="rmfRefresh()" style="display:none">' + ico('arrowup', 14) + 'New runs</button><div id="rmf-list" class="mpf-grid"></div><div id="rmf-more"></div></div>';
                 if (!pane.__sc) { pane.__sc = 1; pane.addEventListener('scroll', () => { if (pane.clientHeight) st.scroll = pane.scrollTop; }, { passive: true }); }
                 feedBindTap(pane); feedNotice(); feedDraw('monitor'); feedWatch('monitor');
+                try { if (window.rmbMount) window.rmbMount(); } catch (e) { console.warn('runners board', e); }
                 if (!FEED.focus && keep) pane.scrollTop = keep;                 // coming back from someone's profile: stay where you were
             }
             function rmApplyTab(t) {
@@ -54331,6 +54374,275 @@ html.bn-on :is(#video-watch-view,#tg-watch-view)>.vx-wmain{padding-bottom:0!impo
 html.bn-on :is(#video-watch-view,#tg-watch-view) .vx-wmain>:is(.vx-wcol,.vx-side){padding-bottom:calc(var(--bn-h) + 16px)!important}
 }
 </style>
+<style id="chat-smooth-2026">
+/* Discus: snappier bubble pop-in (was .45 s) and a steady list while new bubbles arrive */
+#chat-messages>.msg-in{animation-duration:.24s;animation-timing-function:cubic-bezier(.22,1,.36,1)}
+#chat-messages{overflow-anchor:auto}
+#send-text-btn{touch-action:manipulation}
+</style>
+<style id="rm-board-2026">
+/* ===== RUNNERS BOARD (Fitness Monitor > Runners) : who ran how much + rank type ===== */
+#rmb-slot{max-width:44rem;margin:0 auto 14px}
+#rmb-root{--bg:#0d1117;--card:#141922;--line:rgba(255,255,255,.09);--red:#f43f5e;--deep:#be123c;--dark:#4c0519;--f:var(--sport-f,'Barlow Condensed','Saira Condensed','Oswald','Arial Narrow',sans-serif);position:relative;overflow:hidden;border-radius:26px;background:var(--bg);color:#fff;font-family:var(--f);font-style:italic;text-transform:uppercase;-webkit-tap-highlight-color:transparent;box-shadow:0 0 0 1px rgba(255,255,255,.06)}
+#rmb-root *{box-sizing:border-box;margin:0}
+#rmb-root button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit;text-transform:inherit}
+#rmb-root img{display:block}
+/* header: same dark red gradient as the Fitness Monitor header, speed stripes on the right */
+#rmb-root .rmb-hd{position:relative;overflow:hidden;padding:18px 16px 14px;background:linear-gradient(140deg,#0d1117 0%,#4c0519 34%,#be123c 70%,#f43f5e 100%)}
+#rmb-root .rmb-stripes{position:absolute;right:0;top:0;width:112px;height:92px;overflow:hidden;pointer-events:none}
+#rmb-root .rmb-stripes i{position:absolute;top:-10px;bottom:-10px;width:11px;background:#fff;transform:skewX(-24deg)}
+#rmb-root .rmb-stripes i:nth-child(1){right:70px;opacity:.9}
+#rmb-root .rmb-stripes i:nth-child(2){right:50px;opacity:.6}
+#rmb-root .rmb-stripes i:nth-child(3){right:30px;opacity:.34}
+#rmb-root .rmb-stripes i:nth-child(4){right:10px;opacity:.16}
+#rmb-root .rmb-ttl{position:relative}
+#rmb-root .rmb-ttl small{display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:700;letter-spacing:.34em;opacity:.82}
+#rmb-root .rmb-ttl h3{margin-top:4px;font-size:clamp(32px,9.5vw,42px);font-weight:800;line-height:.92;letter-spacing:.02em}
+#rmb-root .rmb-seg{position:relative;display:grid;grid-template-columns:repeat(3,1fr);margin-top:14px;padding:3px;border-radius:13px;background:rgba(0,0,0,.38)}
+#rmb-root .rmb-pill{position:absolute;left:3px;top:3px;bottom:3px;width:calc((100% - 6px)/3);border-radius:10px;background:#fff;transition:transform .34s cubic-bezier(.4,0,.2,1)}
+#rmb-root[data-p="month"] .rmb-pill{transform:translateX(100%)}
+#rmb-root[data-p="all"] .rmb-pill{transform:translateX(200%)}
+#rmb-root .rmb-seg button{position:relative;z-index:1;padding:8px 4px;text-align:center;font-size:14px;font-weight:800;letter-spacing:.14em;color:rgba(255,255,255,.7);transition:color .25s}
+#rmb-root .rmb-seg button[aria-selected="true"]{color:#0d1117}
+/* shared bits */
+#rmb-root .rmb-a{flex:none;border-radius:50%;overflow:hidden;background:#222}
+#rmb-root .rmb-a img{width:100%;height:100%;object-fit:cover;font-style:normal}
+#rmb-root .rmb-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px 2px 6px;border-radius:99px;font-size:11.5px;font-weight:800;letter-spacing:.1em;line-height:1.35;color:var(--c);background:rgba(255,255,255,.06);border:1px solid var(--c);white-space:nowrap}
+#rmb-root .rmb-chip i{font-size:9.5px}
+#rmb-root .rmb-chip em{font-style:italic;opacity:.65;font-weight:700}
+/* YOU card */
+#rmb-root .rmb-me{margin:12px 12px 4px;padding:14px;border-radius:20px;background:linear-gradient(135deg,rgba(244,63,94,.2),rgba(190,18,60,.04) 70%),var(--card);border:1px solid rgba(244,63,94,.4)}
+#rmb-root .rmb-me-top{display:flex;align-items:center;gap:12px}
+#rmb-root .rmb-me-top .rmb-a{width:50px;height:50px;border:2px solid var(--red)}
+#rmb-root .rmb-me-r{flex:1;min-width:0}
+#rmb-root .rmb-me-r small{display:block;font-size:11.5px;font-weight:700;letter-spacing:.28em;opacity:.7}
+#rmb-root .rmb-me-r b{display:block;font-size:40px;font-weight:800;line-height:.95}
+#rmb-root .rmb-me-r b em{font-size:17px;font-weight:700;opacity:.55;margin-left:3px}
+#rmb-root .rmb-me-st{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+#rmb-root .rmb-me-st div{min-width:0}
+#rmb-root .rmb-me-st b{display:block;font-size:25px;font-weight:800;line-height:1}
+#rmb-root .rmb-me-st span{display:block;margin-top:2px;font-size:11px;font-weight:700;letter-spacing:.2em;opacity:.6}
+#rmb-root .rmb-prog,#rmb-root .rmb-bar{height:6px;border-radius:6px;background:rgba(255,255,255,.1);overflow:hidden}
+#rmb-root .rmb-prog{margin-top:12px}
+#rmb-root .rmb-prog i,#rmb-root .rmb-bar i{display:block;height:100%;width:var(--w,0%);border-radius:6px;background:linear-gradient(90deg,#be123c,#fb7185);transform-origin:left center}
+#rmb-root .rmb-me-t{margin-top:8px;font-size:13px;font-weight:700;letter-spacing:.08em;line-height:1.25;opacity:.85}
+/* podium */
+#rmb-root .rmb-pod{display:grid;grid-template-columns:1fr 1.18fr 1fr;align-items:end;gap:8px;padding:18px 12px 0}
+#rmb-root .rmb-pc{position:relative;display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center}
+#rmb-root .rmb-pc.p1{--pc:#fbbf24}
+#rmb-root .rmb-pc.p2{--pc:#cbd5e1}
+#rmb-root .rmb-pc.p3{--pc:#d08a4e}
+#rmb-root .rmb-pc.empty{opacity:.35}
+#rmb-root .rmb-pc .rmb-a{width:54px;height:54px;border:3px solid var(--pc)}
+#rmb-root .rmb-pc.p1 .rmb-a{width:72px;height:72px}
+#rmb-root .rmb-crown{position:absolute;top:-17px;font-size:17px;color:#fbbf24}
+#rmb-root .rmb-pn{margin-top:7px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15.5px;font-weight:800;letter-spacing:.04em}
+#rmb-root .rmb-pk{margin-top:1px;white-space:nowrap}
+#rmb-root .rmb-pk b{font-size:27px;font-weight:800;line-height:1}
+#rmb-root .rmb-pk span{margin-left:3px;font-size:11px;font-weight:700;letter-spacing:.14em;opacity:.65}
+#rmb-root .rmb-pt{margin-top:4px;max-width:100%}
+#rmb-root .rmb-pl{display:flex;align-items:flex-start;justify-content:center;width:100%;margin-top:8px;padding-top:4px;border-radius:12px 12px 0 0;background:linear-gradient(180deg,var(--pc,#555) 0,rgba(255,255,255,.05) 100%);color:#0d1117}
+#rmb-root .rmb-pl b{font-size:36px;font-weight:800;line-height:1.05}
+#rmb-root .p1 .rmb-pl{height:84px}
+#rmb-root .p2 .rmb-pl{height:64px}
+#rmb-root .p3 .rmb-pl{height:50px}
+#rmb-root .rmb-pc.rmb-go:active .rmb-a{transform:scale(.94)}
+/* ranked rows */
+#rmb-root .rmb-list{list-style:none;padding:0;margin:0;background:var(--card);border-top:1px solid var(--line)}
+#rmb-root .rmb-row{display:flex;align-items:center;gap:10px;padding:11px 14px 11px 12px;border-bottom:1px solid var(--line);cursor:pointer;transition:background .15s}
+#rmb-root .rmb-row:active{background:rgba(255,255,255,.06)}
+#rmb-root .rmb-row.you{background:linear-gradient(90deg,rgba(244,63,94,.22),rgba(244,63,94,.04));box-shadow:inset 3px 0 0 var(--red)}
+#rmb-root .rmb-rk{flex:none;width:34px;text-align:center;font-size:27px;font-weight:800;line-height:1;opacity:.9}
+#rmb-root .rmb-row .rmb-a{width:40px;height:40px}
+#rmb-root .rmb-rm{flex:1;min-width:0}
+#rmb-root .rmb-rn{display:flex;align-items:center;gap:6px;min-width:0}
+#rmb-root .rmb-rn b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:17px;font-weight:800;letter-spacing:.03em}
+#rmb-root .rmb-rn em{flex:none;padding:0 6px;border-radius:5px;background:var(--red);font-size:11px;font-weight:800;font-style:italic;letter-spacing:.14em;line-height:1.5}
+#rmb-root .rmb-rt{display:flex;align-items:center;flex-wrap:wrap;gap:3px 6px;margin-top:3px;font-size:11.5px;font-weight:700;letter-spacing:.04em;opacity:.95}
+#rmb-root .rmb-rt>span:last-child{opacity:.62}
+#rmb-root .rmb-bar{margin-top:6px;height:5px}
+#rmb-root .rmb-rv{flex:none;text-align:right;white-space:nowrap}
+#rmb-root .rmb-rv b{display:block;font-size:28px;font-weight:800;line-height:1}
+#rmb-root .rmb-rv span{font-size:11px;font-weight:700;letter-spacing:.2em;opacity:.6}
+#rmb-root .rmb-gap{padding:2px 0;text-align:center;font-size:18px;letter-spacing:.4em;opacity:.4;border-bottom:1px solid var(--line)}
+#rmb-root .rmb-more{display:block;width:100%;padding:13px;text-align:center;font-size:14px;font-weight:800;letter-spacing:.2em;color:#fb7185;background:var(--card);border-top:1px solid var(--line)}
+/* rank types legend */
+#rmb-root .rmb-lg{padding:14px 12px 4px;background:var(--card);border-top:1px solid var(--line)}
+#rmb-root .rmb-lg small{display:block;margin:0 2px 8px;font-size:11.5px;font-weight:700;letter-spacing:.3em;opacity:.6}
+#rmb-root .rmb-lgs{display:flex;gap:6px;overflow-x:auto;padding-bottom:10px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+#rmb-root .rmb-lgs::-webkit-scrollbar{display:none}
+#rmb-root .rmb-note{padding:0 14px 14px;background:var(--card);font-size:11.5px;font-weight:600;letter-spacing:.08em;opacity:.55}
+#rmb-root .rmb-empty{display:flex;flex-direction:column;align-items:center;gap:6px;padding:34px 20px 30px;text-align:center}
+#rmb-root .rmb-empty i{font-size:34px;color:var(--red)}
+#rmb-root .rmb-empty b{font-size:20px;font-weight:800;letter-spacing:.08em}
+#rmb-root .rmb-empty span{font-size:13px;font-weight:600;letter-spacing:.08em;opacity:.65}
+/* motion: rows slide in, bars grow (only when the board opens or the period changes) */
+@keyframes rmbUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes rmbGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes rmbRise{from{transform:scaleY(.2);opacity:0}to{transform:none;opacity:1}}
+#rmb-root.rmb-in .rmb-row,#rmb-root.rmb-in .rmb-me,#rmb-root.rmb-in .rmb-pc{animation:rmbUp .42s cubic-bezier(.22,1,.36,1) backwards;animation-delay:calc(var(--i,0)*45ms)}
+#rmb-root.rmb-in .rmb-pl{transform-origin:bottom;animation:rmbRise .55s cubic-bezier(.22,1,.36,1) backwards;animation-delay:calc(var(--i,0)*70ms + .1s)}
+#rmb-root.rmb-in .rmb-bar i,#rmb-root.rmb-in .rmb-prog i{animation:rmbGrow .8s cubic-bezier(.22,1,.36,1) backwards;animation-delay:.15s}
+@media (prefers-reduced-motion:reduce){#rmb-root *{animation:none!important;transition:none!important}}
+@media (max-width:360px){#rmb-root .rmb-rk{width:28px;font-size:23px}#rmb-root .rmb-rv b{font-size:24px}#rmb-root .rmb-rn b{font-size:15px}#rmb-root .rmb-row .rmb-a{width:36px;height:36px}}
+</style>
+<script id="rm-board-js">
+(function () {
+  if (window.__rmbInit) return; window.__rmbInit = 1;
+  var $ = function (i) { return document.getElementById(i); };
+  var esc = function (x) { return window.escHtml ? window.escHtml(x) : String(x == null ? '' : x).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+
+  // rank types: bigger distance in the chosen period = higher type
+  var TIERS = [
+    { k: 'ROOKIE', ic: 'fa-shoe-prints', c: '#94a3b8' },
+    { k: 'PACER', ic: 'fa-gauge-high', c: '#d08a4e' },
+    { k: 'STRIDER', ic: 'fa-bolt', c: '#cbd5e1' },
+    { k: 'RACER', ic: 'fa-fire', c: '#fbbf24' },
+    { k: 'ELITE', ic: 'fa-medal', c: '#fb3b63' },
+    { k: 'LEGEND', ic: 'fa-crown', c: '#ffffff' }
+  ];
+  var LAD = { week: [0, 5, 15, 30, 50, 80], month: [0, 15, 45, 90, 150, 250], all: [0, 25, 75, 150, 300, 600] };
+  var LBL = { week: 'THIS WEEK', month: 'THIS MONTH', all: 'ALL TIME' };
+  var st = { p: 'week', limit: 7, sig: '', anim: true, t: 0 };
+  try { var sp = localStorage.getItem('exama_rmb_p'); if (sp && LAD[sp]) st.p = sp; } catch (e) { }
+
+  function range(p) {
+    if (p === 'week' && window.getWeeklyRange) { try { var w = window.getWeeklyRange(); return { from: w.mondayMs, to: w.sundayMs }; } catch (e) { } }
+    if (p === 'month') { var d = new Date(); return { from: new Date(d.getFullYear(), d.getMonth(), 1).getTime(), to: Infinity }; }
+    return { from: 0, to: Infinity };
+  }
+  function compute() {
+    var db = window.fitnessDB || [], stu = window.studentsDB || [], r = range(st.p), by = {}, list = [], oldest = Infinity;
+    stu.forEach(function (s) { if (s && s.mobile != null) by[String(s.mobile)] = { m: String(s.mobile), n: String(s.name || 'Runner'), km: 0, runs: 0, min: 0 }; });
+    db.forEach(function (l) {
+      if (!l) return;
+      var t = +l.timestamp || 0; if (t && t < oldest) oldest = t;
+      if (l.isAbsent) return;
+      var o = by[String(l.mobile)]; if (!o || t < r.from || t > r.to) return;
+      var km = parseFloat(l.distance) || 0; if (km <= 0) return;
+      o.km += km; o.runs++; o.min += parseFloat(l.time) || 0;
+    });
+    Object.keys(by).forEach(function (k) { if (by[k].km > 0) list.push(by[k]); });
+    list.sort(function (a, b) { return (b.km - a.km) || (b.runs - a.runs) || a.n.localeCompare(b.n); });
+    list.forEach(function (o, i) { o.rank = (i > 0 && Math.abs(list[i - 1].km - o.km) < 0.005) ? list[i - 1].rank : i + 1; });
+    return { list: list, by: by, students: stu.length, capped: db.length >= 200 && oldest > r.from };
+  }
+  function tierOf(km) { var L = LAD[st.p], i = 0; for (var j = 0; j < L.length; j++) if (km >= L[j]) i = j; return i; }
+  function fk(km) { return km >= 100 ? String(Math.round(km)) : km.toFixed(1); }
+  function pace(o) { if (!o.min || !o.km) return '--:--'; var s = Math.round(o.min * 60 / o.km); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+  function first(n) { return String(n).trim().split(/\s+/)[0] || 'Runner'; }
+  function ava(o) { var u = ''; try { u = window.getStudentAvatar(o.m, o.n); } catch (e) { } return '<img src="' + esc(u) + '" alt="" loading="lazy" decoding="async">'; }
+  function chip(T, extra) { return '<span class="rmb-chip" style="--c:' + T.c + '"><i class="fa-solid ' + T.ic + '"></i>' + T.k + (extra || '') + '</span>'; }
+
+  function meCard(d, me) {
+    var o = d.by[me]; if (!o) return '';
+    var L = LAD[st.p], i = tierOf(o.km), T = TIERS[i], idx = d.list.indexOf(o), ranked = idx >= 0, line;
+    var prog = i < 5 ? Math.min(1, Math.max(0, (o.km - L[i]) / (L[i + 1] - L[i]))) : 1;
+    var parts = [];
+    if (!ranked) parts.push('NO RUN ' + LBL[st.p] + ' - GO FOR A RUN!');
+    else {
+      if (idx === 0) parts.push('YOU LEAD THE BOARD');
+      else { var up = d.list[idx - 1]; parts.push((up.km - o.km + 0.05).toFixed(1) + ' KM TO PASS ' + esc(first(up.n)).toUpperCase()); }
+      if (i < 5) parts.push((L[i + 1] - o.km).toFixed(1) + ' KM TO ' + TIERS[i + 1].k);
+      else parts.push('TOP RANK TYPE REACHED');
+    }
+    return '<div class="rmb-me" style="--i:0"><div class="rmb-me-top"><span class="rmb-a">' + ava(o) + '</span>'
+      + '<div class="rmb-me-r"><small>YOUR RANK</small><b>' + (ranked ? '#' + o.rank + '<em>/ ' + d.list.length + '</em>' : '--') + '</b></div>' + chip(T) + '</div>'
+      + '<div class="rmb-me-st"><div><b>' + fk(o.km) + '</b><span>KM</span></div><div><b>' + o.runs + '</b><span>' + (o.runs === 1 ? 'RUN' : 'RUNS') + '</span></div><div><b>' + pace(o) + '</b><span>AVG PACE</span></div></div>'
+      + '<div class="rmb-prog"><i style="--w:' + Math.round(prog * 100) + '%"></i></div><p class="rmb-me-t">' + parts.join(' &middot; ') + '</p></div>';
+  }
+  function podium(L) {
+    return '<div class="rmb-pod">' + [1, 0, 2].map(function (ix) {
+      var o = L[ix], cls = 'p' + (ix + 1), dl = ix === 0 ? 0 : ix === 1 ? 1 : 2;
+      if (!o) return '<div class="rmb-pc ' + cls + ' empty" style="--i:' + dl + '"><span class="rmb-a"></span><div class="rmb-pn">&mdash;</div><div class="rmb-pk"><b>0.0</b><span>KM</span></div><div class="rmb-pl"><b>' + (ix + 1) + '</b></div></div>';
+      var T = TIERS[tierOf(o.km)];
+      return '<div class="rmb-pc ' + cls + ' rmb-go" data-m="' + esc(o.m) + '" role="button" tabindex="0" style="--i:' + dl + '">' + (o.rank === 1 ? '<i class="fa-solid fa-crown rmb-crown"></i>' : '')
+        + '<span class="rmb-a">' + ava(o) + '</span><div class="rmb-pn">' + esc(first(o.n)) + '</div><div class="rmb-pk"><b>' + fk(o.km) + '</b><span>KM</span></div>'
+        + '<div class="rmb-pt">' + chip(T) + '</div><div class="rmb-pl"><b>' + o.rank + '</b></div></div>';
+    }).join('') + '</div>';
+  }
+  function row(o, top, me, i) {
+    var T = TIERS[tierOf(o.km)], w = top ? Math.max(3, Math.round(o.km / top * 100)) : 0, you = o.m === me;
+    return '<li class="rmb-row rmb-go' + (you ? ' you' : '') + '" data-m="' + esc(o.m) + '" role="button" tabindex="0" style="--i:' + i + '"><span class="rmb-rk">' + o.rank + '</span><span class="rmb-a">' + ava(o) + '</span>'
+      + '<div class="rmb-rm"><div class="rmb-rn"><b>' + esc(o.n) + '</b>' + (you ? '<em>YOU</em>' : '') + '</div>'
+      + '<div class="rmb-rt">' + chip(T) + '<span>' + o.runs + (o.runs === 1 ? ' RUN' : ' RUNS') + ' &middot; ' + pace(o) + '/KM</span></div>'
+      + '<div class="rmb-bar"><i style="--w:' + w + '%"></i></div></div>'
+      + '<div class="rmb-rv"><b>' + fk(o.km) + '</b><span>KM</span></div></li>';
+  }
+  function build(d, me) {
+    var L = d.list;
+    if (!d.students) return '<div class="rmb-empty"><i class="fa-solid fa-circle-notch fa-spin"></i><b>LOADING BOARD</b></div>';
+    var h = (window.currentRole === 'student' && me) ? meCard(d, me) : '';
+    if (!L.length) return h + '<div class="rmb-empty"><i class="fa-solid fa-person-running"></i><b>NO RUNS ' + LBL[st.p] + ' YET</b><span>Record a run in My Run and take rank #1</span></div>' + legend(d);
+    h += podium(L);
+    var rest = L.slice(3), vis = st.limit >= 999 ? rest : rest.slice(0, st.limit), top = L[0].km;
+    if (rest.length) {
+      h += '<ol class="rmb-list">' + vis.map(function (o, i) { return row(o, top, me, i + 1); }).join('');
+      var mine = window.currentRole === 'student' ? d.by[me] : null;
+      if (mine && mine.km > 0 && mine.rank > 3 && vis.indexOf(mine) < 0) h += '<li class="rmb-gap" aria-hidden="true">&middot;&middot;&middot;</li>' + row(mine, top, me, vis.length + 1);
+      h += '</ol>';
+      if (rest.length > 7) h += '<button type="button" class="rmb-more" data-a="more">' + (st.limit >= 999 ? 'SHOW LESS' : 'SHOW ALL ' + L.length + ' RUNNERS') + '</button>';
+    }
+    return h + legend(d);
+  }
+  function legend(d) {
+    var L = LAD[st.p];
+    return '<div class="rmb-lg"><small>RANK TYPES &middot; ' + LBL[st.p] + '</small><div class="rmb-lgs">'
+      + TIERS.map(function (T, i) { return chip(T, ' <em>' + L[i] + '+ KM</em>'); }).join('') + '</div></div>'
+      + (d.capped ? '<p class="rmb-note">Based on the club’s latest 200 runs.</p>' : '');
+  }
+
+  function paint(force) {
+    var root = $('rmb-root'), body = $('rmb-body'); if (!root || !body) return;
+    var d = compute(), me = String(window.loggedInMobile || '');
+    var sig = st.p + '|' + st.limit + '|' + me + '|' + d.students + '|' + d.capped + '|' + d.list.map(function (o) { return o.m + ':' + o.km.toFixed(2) + ':' + o.runs + ':' + Math.round(o.min); }).join(',');
+    if (!force && sig === st.sig) return;
+    st.sig = sig;
+    body.innerHTML = build(d, me);
+    if (st.anim) {
+      st.anim = false; root.classList.add('rmb-in');
+      clearTimeout(st.at); st.at = setTimeout(function () { root.classList.remove('rmb-in'); }, 1300);
+    }
+  }
+  function setPeriod(p) {
+    if (!LAD[p] || p === st.p) return;
+    st.p = p; st.limit = 7; st.anim = true;
+    try { localStorage.setItem('exama_rmb_p', p); } catch (e) { }
+    var root = $('rmb-root'); if (!root) return;
+    root.setAttribute('data-p', p);
+    [].forEach.call(root.querySelectorAll('.rmb-seg button'), function (b) { b.setAttribute('aria-selected', b.getAttribute('data-p') === p ? 'true' : 'false'); });
+    paint(true);
+  }
+  function onClick(e) {
+    var t = e.target.closest && e.target.closest('[data-p],[data-a],.rmb-go'); if (!t) return;
+    if (t.hasAttribute('data-p')) return setPeriod(t.getAttribute('data-p'));
+    if (t.getAttribute('data-a') === 'more') { st.limit = st.limit >= 999 ? 7 : 999; return paint(true); }
+    var m = t.getAttribute('data-m'); if (m && typeof window.showStudentStats === 'function') window.showStudentStats(m);
+  }
+
+  // called by the Runners tab every time it opens (rmFeedShow)
+  window.rmbMount = function () {
+    var slot = $('rmb-slot'); if (!slot) return;
+    var p = st.p, tab = function (k, t) { return '<button type="button" role="tab" data-p="' + k + '" aria-selected="' + (p === k) + '">' + t + '</button>'; };
+    slot.innerHTML = '<section id="rmb-root" class="rmb" data-dm-keep data-p="' + p + '" aria-label="Runners board">'
+      + '<header class="rmb-hd"><div class="rmb-stripes" aria-hidden="true"><i></i><i></i><i></i><i></i></div>'
+      + '<div class="rmb-ttl"><small><i class="fa-solid fa-person-running"></i> EXAMA RUN CLUB</small><h3>RUNNERS BOARD</h3></div>'
+      + '<div class="rmb-seg" role="tablist" aria-label="Board period"><span class="rmb-pill" aria-hidden="true"></span>' + tab('week', 'WEEK') + tab('month', 'MONTH') + tab('all', 'ALL TIME') + '</div></header>'
+      + '<div id="rmb-body"></div></section>';
+    slot.onclick = onClick;
+    slot.onkeydown = function (e) { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('rmb-go')) { e.preventDefault(); onClick(e); } };
+    st.sig = ''; st.anim = true; st.limit = 7;
+    paint(true);
+    clearInterval(st.t);
+    // live: checks every 1.5 s while the board is on screen; only redraws when the numbers changed
+    st.t = setInterval(function () {
+      var r = $('rmb-root'); if (!r) { clearInterval(st.t); return; }
+      if (!r.getClientRects().length) return;
+      paint(false);
+    }, 1500);
+  };
+})();
+</script>
 </body>
 
 </html>
