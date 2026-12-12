@@ -15,6 +15,8 @@ Rules when editing:
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
 Change 2026-12-11 (bf): (1) My Classes tab switcher (My Batches / Feed) is now in capital letters. (2) Telegram My Batches cards show the channel's own photo (functions dpIc / dpFill, cached photo shows at once; a letter on a coloured circle when the channel has no photo) instead of the Telegram logo. (3) Telegram login card: glow (box-shadow) removed. (4) Fitness Monitor > Health: the Sync button is gone; the Health tab now syncs by itself about every minute while it is open (setInterval in script fitness-health) and the "Synced ... ago" text stays fresh. Style tg-fix-2026 at the end of the file.
+Change 2026-12-12 (by): TOAST CORNER BADGES, education icons. A started focus session now shows an open book with a flipping page (green badge) and an ended session shows a graduation cap that hops with a swinging tassel (red badge); they replace the play and flag icons. Resume (spinning arrow), break (cup with steam) and Discus (bubble with dots) are unchanged. Style xt-style, object BADGES in window.showToast.
+Change 2026-12-12 (bx): TOASTS v3 (window.showToast keeps its signature and gains an optional 6th argument opts; new window.hideToast). (1) Look: round pill (36px corners), plain white surface, thin grey border, neutral soft shadow only. No coloured glow, no ring pulse, no tinted background. (2) Animated characters replace the icon tiles: success = happy face with twinkling sparkles and a hop, error = worried face with a falling tear and a shake, warning = surprised face with darting eyes, info = friendly face glancing around, delete / remove / reset = bin with a flapping lid, notice = swinging bell, Discus without a photo = speech bubble with typing dots. All of them blink; reduced-motion users get no motion. (3) Corner badge on sender photos (Discus message and focus session) redone as small animated SVG badges: Discus = bubble with bouncing dots, START = beating play, RESUME = spinning arrow, BREAK = cup with rising steam, STOP = waving flag. Plain white edge. Small label now reads Discuss / Focus started / Back to focus / On a break / Session ended. (4) More features: countdown ring around the character or photo (pauses while held; replaces the old bottom bar), reading-time duration (longer text stays longer: 3.2 s to 7 s, errors and warnings at least 4.8 s), repeat counter (the same toast again while it is showing becomes x2, x3 and its timer restarts instead of dropping in again), action chip on the right (Open for Discus, View for notices and focus session; a tap on the toast does the same; focus-session View opens #session-timer), swipe up / left / right to dismiss, hold to pause, Esc closes, window.hideToast(), opts = { duration: ms, sticky: true, action: { label, run } }. Character, ring, badge and chip carry data-dm-keep so dark mode keeps their colours; dark mode also gets a dark (not light) shadow. Style xt-style.
 Change 2026-12-12 (bw): TOASTS REDESIGNED (window.showToast + style xt-style, same signature, same single-toast hand-off, swipe up to dismiss, hold to pause, tap routing). New look: accent-tinted glass card, gradient icon tile with inline SVG icons that animate once (success tick draws itself, error / warning triangle shakes, info bell rings, delete bin lid opens, notice megaphone waves, chat bubble dots bounce) and a ring pulse, small type label (DONE / ERROR / HEADS UP / REMOVED / UPDATE / NOTICE / DISCUSS / FOCUS / BREAK / SESSION), spring drop-in with squash and settle, staggered text, a progress bar that runs for the toast time and pauses while held, short vibration on error / warning (where the device allows), blur-up exit. Sender / focus-session toasts keep their photo with a ring in the accent colour and the corner badge. Reduced-motion users get a plain fade. Icon tile and bar carry data-dm-keep so dark mode keeps their colours.
 Change 2026-12-12 (bv): (1) DISCUS SEND IS INSTANT. sendChatMessage no longer waits for the server: the text box and reply bar clear at once, dbSendChat draws the bubble first (small clock tick, window.__chatPending) and writes to the database behind it (clock becomes a check tick when the server has it; if the write fails the bubble is removed and the text is given back). The 300 ms wait before scrolling is gone (next frame, smooth glide, instant on open; a reader who scrolled far up is not pulled down by other people's messages, own messages always scroll). renderChat rebuilds a message's ticks only when its read list changed. saveMessageToLocal is debounced and capped (last 40) - it used to rewrite an ever-growing list twice per send. The Send button keeps the keyboard open (onmousedown preventDefault). Bubble pop-in .24 s. Style chat-smooth-2026. (2) RUNNERS BOARD: new board on top of Fitness Monitor > Runners (slot #rmb-slot inside rmFeedShow, mounted by window.rmbMount, style rm-board-2026, script rm-board-js at the end of the file). Week / Month / All time switch, YOUR RANK card (rank, km, runs, avg pace, next rank type), top 3 podium, ranked list with km bars, and rank types ROOKIE / PACER / STRIDER / RACER / ELITE / LEGEND by distance. Data = window.fitnessDB (club's newest 200 runs, same source as the Leaderboard Fitness tab; a note shows when that limit cuts the period). Root has data-dm-keep so the Runners tab colour inversion leaves its true colours.
 Change 2026-12-12 (bu): WALLET TEST REMOVED. The temporary 'Connection check' popup (window.__exNetTest, shown once a day in the app 45 s after login) is removed completely, and with it its test 13 'Test wallet notification' push. No change to coin rules, wPush or flushPush (real coin pushes still work as before).
@@ -19396,71 +19398,137 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
             };
 
             // ============================================================
-            // TOAST ENGINE v2 — spring drop-in, focus-blur reveal, countdown bar,
-            // swipe-up to dismiss, hold to pause, smooth hand-off between toasts.
+            // TOAST ENGINE v3 — round pill, no glow, animated characters, countdown ring,
+            // animated corner badge on sender photos, repeat counter, action chip,
+            // swipe any way to dismiss, hold to pause, smooth hand-off between toasts.
             // ============================================================
             (function () {
                 if (document.getElementById('xt-style')) return;
                 const st = document.createElement('style');
                 st.id = 'xt-style';
                 st.textContent = `
-                .xt-toast{--ar:59,130,246;--g1:#60a5fa;--g2:#2563eb;position:relative;overflow:hidden;display:flex;align-items:center;gap:12px;width:100%;padding:11px 14px 14px 11px;border-radius:22px;cursor:pointer;pointer-events:auto;touch-action:pan-x;user-select:none;-webkit-user-select:none;
-                    background:linear-gradient(100deg,rgba(var(--ar),.17) 0%,rgba(255,255,255,.9) 54%),rgba(255,255,255,.8);
-                    -webkit-backdrop-filter:blur(22px) saturate(1.6);backdrop-filter:blur(22px) saturate(1.6);
-                    border:1px solid rgba(var(--ar),.3);box-shadow:0 18px 38px -14px rgba(var(--ar),.45),0 3px 10px rgba(15,23,42,.08),inset 0 1px 0 rgba(255,255,255,.85);
+                .xt-toast{--ar:59,130,246;--fc:#3b82f6;--fd:#1e3a8a;--xt-dur:3600ms;position:relative;display:flex;align-items:center;gap:11px;width:100%;padding:7px 20px 7px 7px;border-radius:36px;cursor:pointer;pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
+                    background:#fff;border:1px solid rgba(15,23,42,.08);box-shadow:0 10px 26px -12px rgba(15,23,42,.34),0 2px 6px rgba(15,23,42,.06);
                     will-change:transform,opacity,filter;transform-origin:50% 0;opacity:0;transform:translate3d(0,-140%,0) scale(.9)}
+                html.dm .xt-toast{box-shadow:0 10px 26px -12px rgba(255,255,255,.5),0 2px 6px rgba(255,255,255,.12)}
+                .xt-toast.xt-has-act{padding-right:8px}
                 .xt-toast.xt-in{animation:xtIn .62s cubic-bezier(.22,1,.36,1) forwards,xtFocus .3s ease-out forwards}
                 .xt-toast.xt-out{animation:xtOut .28s cubic-bezier(.5,0,.85,.35) forwards}
-                .xt-ico{flex:none;animation:xtPop .5s cubic-bezier(.3,1.7,.4,1) .1s both}
-                .xt-tile{position:relative;width:40px;height:40px;border-radius:14px;display:grid;place-items:center;color:#fff;background:linear-gradient(145deg,var(--g1),var(--g2));box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -2px 4px rgba(0,0,0,.12),0 6px 12px -4px rgba(var(--ar),.6)}
-                .xt-tile::after{content:"";position:absolute;inset:0;border-radius:inherit;border:2px solid rgba(var(--ar),.55);pointer-events:none;animation:xtRing .8s cubic-bezier(.2,.7,.3,1) .16s both}
-                .xt-svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
-                .xt-draw{stroke-dasharray:1;stroke-dashoffset:1;animation:xtDraw .5s cubic-bezier(.65,0,.35,1) .26s forwards}
-                .xt-shake{transform-origin:12px 18px;animation:xtShake .6s ease-in-out .32s both}
-                .xt-swing{transform-origin:12px 4px;animation:xtSwing 1.1s ease-in-out .3s both}
-                .xt-lid{transform-origin:4px 7px;animation:xtLid .8s ease-in-out .3s both}
-                .xt-wave{animation:xtWave 1s ease-in-out .3s 2 both}.xt-wave.w2{animation-delay:.45s}
-                .xt-dot{transform-box:fill-box;transform-origin:center;animation:xtDot .8s ease-in-out .3s 2 both}.xt-dot.d2{animation-delay:.4s}.xt-dot.d3{animation-delay:.5s}
-                .xt-ava{position:relative;width:40px;height:40px}
-                .xt-ava img{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;background:#e0e7ff;border:2px solid #fff;box-shadow:0 0 0 2px rgba(var(--ar),.55),0 4px 10px -3px rgba(15,23,42,.25)}
-                .xt-body{flex:1;min-width:0;padding-right:2px}
+                .xt-ico{position:relative;flex:none;width:50px;height:50px;animation:xtPop .5s cubic-bezier(.3,1.6,.4,1) .08s both}
+                .xt-ico.xt-wig{animation:xtWig .45s ease-in-out}
+                .xt-ring{position:absolute;left:0;top:0;width:50px;height:50px;transform:rotate(-90deg);overflow:visible}
+                .xt-ring circle{fill:none;stroke-width:2.5}
+                .xt-ring .tr{stroke:rgba(var(--ar),.16)}
+                .xt-ring .pg{stroke:rgb(var(--ar));stroke-linecap:round;stroke-dasharray:147.7;stroke-dashoffset:0;animation:xtRing var(--xt-dur) linear forwards}
+                .xt-toast.xt-paused .xt-ring .pg{animation-play-state:paused}
+                .xt-toast.xt-sticky .xt-ring .pg{animation:none}
+                .xt-face,.xt-ava{position:absolute;left:5.5px;top:5.5px;width:39px;height:39px}
+                .xt-char{display:block;width:100%;height:100%;overflow:visible}
+                .xt-ava img{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;background:#e0e7ff;border:1px solid rgba(15,23,42,.08)}
+                .xt-bdg{position:absolute;right:-4px;bottom:-4px;width:23px;height:23px;border-radius:50%;background:#fff;display:grid;place-items:center;animation:xtBdg .5s cubic-bezier(.3,1.8,.4,1) .42s both}
+                .xt-bi{display:grid;place-items:center;width:19px;height:19px;border-radius:50%}
+                .xt-bi svg{width:11px;height:11px;overflow:visible;fill:none;stroke:#fff;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+                .xt-body{flex:1;min-width:0}
                 .xt-body>*{animation:xtTxt .36s cubic-bezier(.2,.8,.3,1) both}
-                .xt-k{display:block;margin:0 0 4px;font:800 9.5px/1 system-ui,-apple-system,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:rgb(var(--ar));animation-delay:.12s}
-                .xt-t{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:800;letter-spacing:-.01em;line-height:1.2;color:#0f172a;animation-delay:.17s}
-                .xt-m{margin:3px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;font-weight:500;line-height:1.35;color:#475569;animation-delay:.22s}
-                .xt-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(var(--ar),.12)}
-                .xt-prog i{display:block;height:100%;transform-origin:left center;background:linear-gradient(90deg,var(--g1),var(--g2));animation:xtProg var(--xt-dur,3600ms) linear forwards}
-                .xt-toast.xt-paused .xt-prog i{animation-play-state:paused}
+                .xt-row{display:flex;align-items:center;gap:6px;margin:0 0 2px;animation-delay:.12s}
+                .xt-k{font:700 11px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.01em;color:rgb(var(--ar))}
+                .xt-cnt{display:none;min-width:22px;height:16px;padding:0 6px;border-radius:8px;background:rgb(var(--ar));color:#fff;font:800 10px/16px system-ui,-apple-system,"Segoe UI",sans-serif;text-align:center}
+                .xt-cnt.on{display:inline-block;animation:xtCnt .42s cubic-bezier(.3,1.8,.4,1)}
+                .xt-t{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:800;letter-spacing:-.01em;line-height:1.25;color:#0f172a;animation-delay:.17s}
+                .xt-m{margin:2px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;font-weight:500;line-height:1.35;color:#475569;animation-delay:.22s}
+                .xt-act{flex:none;height:30px;padding:0 14px;border:0;border-radius:15px;background:rgb(var(--ar));color:#fff;font:800 11.5px/1 system-ui,-apple-system,"Segoe UI",sans-serif;cursor:pointer;-webkit-tap-highlight-color:transparent;animation:xtTxt .36s cubic-bezier(.2,.8,.3,1) .3s both}
+                .xt-act:active{transform:scale(.93)}
+                .xt-bd{fill:rgba(var(--ar),.13)}
+                .xt-fc{fill:var(--fc)}
+                .xt-fd{fill:var(--fd)}
+                .xt-stk{fill:none;stroke:var(--fd);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+                .xt-shine{fill:none;stroke:#fff;stroke-opacity:.4;stroke-width:2.4;stroke-linecap:round}
+                .xt-chk{fill:#fff;fill-opacity:.3}
+                .xt-eye{transform-box:fill-box;transform-origin:50% 50%;animation:xtBlink 3.6s ease-in-out 1.2s infinite}
+                .xt-hop{transform-origin:24px 43px;animation:xtHop .7s cubic-bezier(.3,1.5,.5,1) .3s both}
+                .xt-mouth{fill:#fff;transform-box:fill-box;transform-origin:50% 0;animation:xtMouth .4s cubic-bezier(.3,1.5,.4,1) .35s both}
+                .xt-sp{fill:#fff;transform-box:fill-box;transform-origin:50% 50%;animation:xtTw 1.6s ease-in-out .4s infinite}
+                .xt-sp.s2{animation-delay:1s}
+                .xt-wob{transform-origin:24px 30px;animation:xtWob .7s ease-in-out .3s both}
+                .xt-tear{fill:#fff;fill-opacity:.92;animation:xtTear 1.7s ease-in .6s infinite}
+                .xt-jit{transform-origin:24px 28px;animation:xtJit .5s ease-in-out .3s 2 both}
+                .xt-pup{animation:xtDart 1.8s ease-in-out .6s infinite}
+                .xt-brw{animation:xtBrw .45s cubic-bezier(.3,1.6,.4,1) .35s both}
+                .xt-look{animation:xtLook 3s ease-in-out .7s infinite}
+                .xt-bob{transform-origin:24px 43px;animation:xtBob .9s ease-in-out .35s 2}
+                .xt-bell{transform-origin:24px 7px;animation:xtBellSw 1.3s ease-in-out .3s 2 both}
+                .xt-clap{transform-origin:24px 34px;animation:xtClap 1.3s ease-in-out .3s 2 both}
+                .xt-can{transform-origin:24px 41px;animation:xtCan .6s ease-out .3s both}
+                .xt-lid{transform-origin:9px 18px;animation:xtLid 1.5s ease-in-out .35s infinite}
+                .xt-bub{transform-origin:24px 40px;animation:xtCan .6s ease-out .3s both}
+                .xt-dt{animation:xtDt 1s ease-in-out .5s infinite}.xt-dt.d2{animation-delay:.65s}.xt-dt.d3{animation-delay:.8s}
+                .xtb-page{transform-origin:12px 12px;animation:xtPage 1.8s ease-in-out .55s infinite}
+                .xtb-spin{transform-origin:12px 12px;animation:xtSpin 1.2s cubic-bezier(.5,0,.2,1) .55s 2}
+                .xtb-steam{animation:xtSteam 1.4s ease-in-out .5s infinite}.xtb-steam.s2{animation-delay:1.1s}
+                .xtb-cap{transform-origin:12px 18px;animation:xtToss 1.4s ease-in-out .5s infinite}.xtb-tas{transform-origin:20.5px 10.3px;animation:xtTas 1.2s ease-in-out .5s infinite}
+                .xtb-dot{animation:xtDt2 1s ease-in-out .55s infinite}.xtb-dot.d2{animation-delay:.7s}.xtb-dot.d3{animation-delay:.85s}
                 @keyframes xtIn{0%{opacity:0;transform:translate3d(0,-140%,0) scale(.92,1.06)}45%{opacity:1}60%{transform:translate3d(0,7%,0) scale(1.015,.975)}80%{transform:translate3d(0,-2%,0) scale(.997,1.004)}100%{opacity:1;transform:translate3d(0,0,0) scale(1)}}
                 @keyframes xtFocus{from{filter:blur(8px)}to{filter:blur(0)}}
                 @keyframes xtOut{from{opacity:1;transform:translate3d(0,0,0) scale(1);filter:blur(0)}to{opacity:0;transform:translate3d(0,-115%,0) scale(.92);filter:blur(7px)}}
                 @keyframes xtPop{from{opacity:0;transform:scale(.3) rotate(-24deg)}to{opacity:1;transform:scale(1) rotate(0)}}
-                @keyframes xtRing{from{transform:scale(1);opacity:.9}to{transform:scale(1.75);opacity:0}}
+                @keyframes xtWig{0%,100%{transform:scale(1) rotate(0)}30%{transform:scale(1.14) rotate(-6deg)}60%{transform:scale(.96) rotate(5deg)}}
+                @keyframes xtRing{to{stroke-dashoffset:147.7}}
                 @keyframes xtTxt{from{opacity:0;transform:translate3d(0,-6px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
-                @keyframes xtDraw{to{stroke-dashoffset:0}}
-                @keyframes xtShake{0%,100%{transform:rotate(0)}18%{transform:rotate(-9deg)}36%{transform:rotate(8deg)}54%{transform:rotate(-6deg)}72%{transform:rotate(4deg)}}
-                @keyframes xtSwing{0%{transform:rotate(0)}15%{transform:rotate(-20deg)}35%{transform:rotate(15deg)}55%{transform:rotate(-10deg)}75%{transform:rotate(5deg)}100%{transform:rotate(0)}}
-                @keyframes xtLid{0%,100%{transform:none}30%,65%{transform:translate(2px,-2.5px) rotate(16deg)}}
-                @keyframes xtWave{0%{opacity:.15}50%{opacity:1}100%{opacity:.45}}
-                @keyframes xtDot{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
-                @keyframes xtProg{from{transform:scaleX(1)}to{transform:scaleX(0)}}
-                @media (prefers-reduced-motion:reduce){.xt-toast.xt-in{animation:xtFade .2s ease-out forwards}.xt-ico,.xt-body>*,.xt-tile::after,.xt-svg *,.xt-draw{animation:none!important;stroke-dashoffset:0}}
+                @keyframes xtBdg{from{opacity:0;transform:scale(0) rotate(-70deg)}to{opacity:1;transform:scale(1) rotate(0)}}
+                @keyframes xtCnt{from{transform:scale(.3)}to{transform:scale(1)}}
+                @keyframes xtBlink{0%,90%,100%{transform:scaleY(1)}94%{transform:scaleY(.1)}}
+                @keyframes xtHop{0%{transform:translateY(0) scale(1,1)}30%{transform:translateY(-5px) scale(.96,1.05)}55%{transform:translateY(0) scale(1.06,.94)}78%{transform:translateY(-1.5px) scale(1,1)}100%{transform:translateY(0) scale(1,1)}}
+                @keyframes xtMouth{from{transform:scaleY(.1)}to{transform:scaleY(1)}}
+                @keyframes xtTw{0%,100%{opacity:0;transform:scale(.2) rotate(0)}50%{opacity:1;transform:scale(1) rotate(45deg)}}
+                @keyframes xtWob{0%,100%{transform:rotate(0)}20%{transform:rotate(-8deg)}40%{transform:rotate(7deg)}60%{transform:rotate(-5deg)}80%{transform:rotate(3deg)}}
+                @keyframes xtTear{0%{opacity:0;transform:translateY(-1px) scale(.6)}15%{opacity:.95;transform:translateY(0) scale(1)}100%{opacity:0;transform:translateY(8px) scale(1)}}
+                @keyframes xtJit{0%,100%{transform:rotate(0) translateX(0)}25%{transform:rotate(-4deg) translateX(-1px)}75%{transform:rotate(4deg) translateX(1px)}}
+                @keyframes xtDart{0%,100%{transform:translateX(0)}30%{transform:translateX(-1.6px)}70%{transform:translateX(1.6px)}}
+                @keyframes xtBrw{from{transform:translateY(3px)}to{transform:translateY(0)}}
+                @keyframes xtLook{0%,100%{transform:translateX(0)}25%{transform:translateX(-2px)}60%{transform:translateX(2px)}}
+                @keyframes xtBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.5px)}}
+                @keyframes xtBellSw{0%{transform:rotate(0)}14%{transform:rotate(-18deg)}34%{transform:rotate(14deg)}54%{transform:rotate(-9deg)}74%{transform:rotate(4deg)}100%{transform:rotate(0)}}
+                @keyframes xtClap{0%{transform:rotate(0)}14%{transform:rotate(24deg)}34%{transform:rotate(-20deg)}54%{transform:rotate(12deg)}74%{transform:rotate(-5deg)}100%{transform:rotate(0)}}
+                @keyframes xtCan{0%{transform:scale(1)}30%{transform:scale(1.06,.94)}60%{transform:scale(.97,1.04)}100%{transform:scale(1)}}
+                @keyframes xtLid{0%,100%{transform:rotate(0)}18%,55%{transform:rotate(-24deg)}}
+                @keyframes xtDt{0%,60%,100%{transform:translateY(0);opacity:.65}30%{transform:translateY(-3px);opacity:1}}
+                @keyframes xtDt2{0%,60%,100%{transform:translateY(0);opacity:.7}30%{transform:translateY(-1.8px);opacity:1}}
+                @keyframes xtPage{0%,100%{transform:scaleX(1)}45%,60%{transform:scaleX(-1)}}
+                @keyframes xtSpin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+                @keyframes xtSteam{0%{opacity:0;transform:translateY(2px)}40%{opacity:1}100%{opacity:0;transform:translateY(-3px)}}
+                @keyframes xtToss{0%,100%{transform:translateY(0) rotate(0)}35%{transform:translateY(-2px) rotate(-9deg)}65%{transform:translateY(0) rotate(0)}}@keyframes xtTas{0%,100%{transform:rotate(0)}30%{transform:rotate(16deg)}65%{transform:rotate(-12deg)}}
+                @media (prefers-reduced-motion:reduce){.xt-toast.xt-in{animation:xtFade .2s ease-out forwards}.xt-ico,.xt-bdg,.xt-body>*,.xt-act,.xt-char *,.xt-bi svg *{animation:none!important}}
                 @keyframes xtFade{from{opacity:0}to{opacity:1;transform:none}}`;
                 document.head.appendChild(st);
+                // Esc closes the toast that is showing (keyboard / desktop)
+                document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && window._xtCurrent) window._xtCurrent.dismiss(false); });
             })();
 
-            window.showToast = function (title, message, type = "info", avatarUrl = null, actionBadge = null) {
+            // window.hideToast() closes the toast that is showing.
+            window.hideToast = function () { const c = window._xtCurrent; if (c && c.dismiss) c.dismiss(false); };
+
+            // window.showToast(title, message, type, avatarUrl, actionBadge, opts)
+            //   type: info | success | error | warning | danger | alert | chat   (delete / remove / reset text switches to the bin style)
+            //   avatarUrl + actionBadge (START | RESUME | BREAK | STOP | STOP_AT_LIMIT): sender photo with an animated corner badge
+            //   opts (all optional): { duration: ms, sticky: true, action: { label: 'Undo', run: function } }
+            window.showToast = function (title, message, type = "info", avatarUrl = null, actionBadge = null, opts = null) {
                 const container = document.getElementById('toast-container');
                 if (!container) return;
+                opts = (opts && typeof opts === 'object') ? opts : {};
 
                 // Some callers pass the kind as the 2nd argument: showToast('Saved!', 'success')
                 const KINDS = ['success', 'error', 'info', 'warning', 'danger', 'alert', 'chat'];
                 if (type === 'info' && KINDS.indexOf(message) !== -1) { type = message; message = ''; }
                 if (message == null) message = '';
-                // Anything that deletes / removes / resets something gets the red trash style
+                // Anything that deletes / removes / resets something gets the bin character
                 // (chat messages, notices and errors keep their own look).
                 if (!avatarUrl && (type === 'info' || type === 'success' || type === 'warning') &&
                     /\b(delet\w*|remov\w*|reset)\b/i.test(String(title) + ' ' + String(message))) type = 'delete';
+
+                // 0. Same toast again while it is still showing: count it (x2, x3 ...) and restart its timer
+                const key = [type, title, message, avatarUrl || '', actionBadge || ''].join('|');
+                const cur = window._xtCurrent;
+                if (cur && cur.key === key && cur.el && cur.el.isConnected && cur.bump) { cur.bump(); return; }
 
                 // 1. Keep the container pinned to the iOS-style top-centre anchor
                 container.className = "fixed top-10 sm:top-8 left-1/2 transform -translate-x-1/2 z-[9999] flex flex-col items-center pointer-events-none w-[92%] max-w-[360px]";
@@ -19476,72 +19544,122 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
 
                 const toastId = 'toast_' + Date.now();
 
-                // 3. Icon tile + accent colour per type: inline SVG icons that animate once when the toast lands
-                const SV = (inner) => `<svg class="xt-svg" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
-                const WARN = '<g class="xt-shake"><path d="M12 3.6 2.9 19.4h18.2z"/><path d="M12 9.8v4.4"/><circle cx="12" cy="16.9" r="1.05" fill="currentColor" stroke="none"/></g>';
+                // 3. Animated character per type (f = face colour, d = feature colour, a = accent for ring / label / button)
+                const SV = (cls, inner) => `<svg class="xt-char ${cls}" viewBox="0 0 48 48" data-dm-keep aria-hidden="true"><circle class="xt-bd" cx="24" cy="24" r="24"/>${inner}</svg>`;
+                const FACE = '<circle class="xt-fc" cx="24" cy="25" r="17.5"/>';
+                const SHINE = '<path class="xt-shine" d="M11.8 21a13.2 13.2 0 0 1 6.4-8"/>';
                 const THEMES = {
-                    info: { g: ['#60a5fa', '#2563eb'], k: 'Update', svg: '<g class="xt-swing"><path d="M6.2 16.6V11a5.8 5.8 0 0 1 11.6 0v5.6l1.6 2.1H4.6z"/></g><path d="M10 21h4"/>' },
-                    success: { g: ['#34d399', '#059669'], k: 'Done', svg: '<path class="xt-draw" pathLength="1" d="M5.5 12.8l4.2 4.2L18.5 7.8"/>' },
-                    error: { g: ['#fb7185', '#e11d48'], k: 'Error', svg: WARN },
-                    warning: { g: ['#fbbf24', '#d97706'], k: 'Heads up', svg: WARN },
-                    delete: { g: ['#fb7185', '#be123c'], k: 'Removed', svg: '<g class="xt-lid"><path d="M4 7h16"/><path d="M9.2 7V4.6h5.6V7"/></g><path d="M6.2 7l.9 12.1a1.7 1.7 0 0 0 1.7 1.6h6.4a1.7 1.7 0 0 0 1.7-1.6L17.8 7"/><path d="M10 11v6M14 11v6"/>' },
-                    alert: { g: ['#fbbf24', '#ea580c'], k: 'Notice', svg: '<path d="M3.6 10.2v3.6a1 1 0 0 0 1 1h2.6l7.4 4.4V4.8L7.2 9.2H4.6a1 1 0 0 0-1 1z"/><path class="xt-wave" d="M18 9.2a4.2 4.2 0 0 1 0 5.6"/><path class="xt-wave w2" d="M20.4 6.8a7.6 7.6 0 0 1 0 10.4"/>' },
-                    chat: { g: ['#818cf8', '#4f46e5'], k: 'Discuss', svg: '<path d="M20.4 12a8.4 8.4 0 0 1-12.2 7.5L3.6 20.6l1.2-4.2A8.4 8.4 0 1 1 20.4 12z"/><circle class="xt-dot" cx="8.6" cy="12" r="1" fill="currentColor" stroke="none"/><circle class="xt-dot d2" cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle class="xt-dot d3" cx="15.4" cy="12" r="1" fill="currentColor" stroke="none"/>' }
+                    success: { f: '#10b981', d: '#064e3b', a: '#059669', k: 'Done', svg: SV('xt-c-ok', '<g class="xt-hop">' + FACE +
+                        '<path class="xt-stk" d="M14 24.4q3.6-4.8 7.2 0M26.8 24.4q3.6-4.8 7.2 0"/><circle class="xt-chk" cx="12.2" cy="30.8" r="2.8"/><circle class="xt-chk" cx="35.8" cy="30.8" r="2.8"/>' +
+                        '<path class="xt-mouth" d="M17 30.4c.7 5.8 13.3 5.8 14 0z"/>' +
+                        '<path class="xt-sp" d="M34.5 11.5l1 2.7 2.7 1-2.7 1-1 2.7-1-2.7-2.7-1 2.7-1z"/><path class="xt-sp s2" d="M13.8 12.8l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z"/></g>') },
+                    error: { f: '#f43f5e', d: '#4c0519', a: '#e11d48', k: 'Error', svg: SV('xt-c-er', '<g class="xt-wob">' + FACE + SHINE +
+                        '<path class="xt-stk" d="M12.5 19l7-2.7M35.5 19l-7-2.7"/><ellipse class="xt-eye xt-fd" cx="17" cy="24" rx="2.2" ry="2.9"/><ellipse class="xt-eye xt-fd" cx="31" cy="24" rx="2.2" ry="2.9"/>' +
+                        '<path class="xt-stk" d="M17.5 34.8q6.5-6.2 13 0"/>' +
+                        '<path class="xt-tear" d="M13.4 28c1.3 1.8 1.9 2.8 1.9 3.7a1.9 1.9 0 0 1-3.8 0c0-.9.6-1.9 1.9-3.7z"/></g>') },
+                    warning: { f: '#f59e0b', d: '#78350f', a: '#d97706', k: 'Heads up', svg: SV('xt-c-wn', '<g class="xt-jit">' + FACE + SHINE +
+                        '<path class="xt-stk xt-brw" d="M11.8 15.6q4.8-3 9 0M27.2 15.6q4.8-3 9 0"/>' +
+                        '<circle cx="17" cy="23" r="4.7" fill="#fff"/><circle cx="31" cy="23" r="4.7" fill="#fff"/><circle class="xt-pup xt-fd" cx="17" cy="23" r="2.2"/><circle class="xt-pup xt-fd" cx="31" cy="23" r="2.2"/>' +
+                        '<ellipse class="xt-fd" cx="24" cy="33.6" rx="2.8" ry="3.3"/></g>') },
+                    info: { f: '#3b82f6', d: '#1e3a8a', a: '#2563eb', k: 'Update', svg: SV('xt-c-in', '<g class="xt-bob">' + FACE + SHINE +
+                        '<g class="xt-look"><ellipse class="xt-eye xt-fd" cx="17" cy="23.5" rx="2.3" ry="3.1"/><ellipse class="xt-eye xt-fd" cx="31" cy="23.5" rx="2.3" ry="3.1"/></g>' +
+                        '<path class="xt-stk xt-brw" d="M26.8 16.8q4-2.8 8-.2"/><path class="xt-stk" d="M17.5 31.5q6.5 5 13 0"/>' +
+                        '<circle class="xt-chk" cx="12.4" cy="31" r="2.6"/><circle class="xt-chk" cx="35.6" cy="31" r="2.6"/></g>') },
+                    delete: { f: '#f43f5e', d: '#4c0519', a: '#be123c', k: 'Removed', svg: SV('xt-c-dl', '<g class="xt-can">' +
+                        '<path class="xt-fc" d="M12.5 19h23l-1.6 18.2a4 4 0 0 1-4 3.6H19.7a4 4 0 0 1-4-3.6z"/>' +
+                        '<g class="xt-lid"><rect class="xt-fc" x="9" y="13" width="30" height="5" rx="2.5"/><rect class="xt-fc" x="19" y="9" width="10" height="4.5" rx="2"/></g>' +
+                        '<ellipse class="xt-eye xt-fd" cx="19.5" cy="28" rx="1.9" ry="2.5"/><ellipse class="xt-eye xt-fd" cx="28.5" cy="28" rx="1.9" ry="2.5"/>' +
+                        '<path class="xt-stk" d="M20 33.2q4 3.2 8 0"/></g>') },
+                    alert: { f: '#f97316', d: '#7c2d12', a: '#ea580c', k: 'Notice', svg: SV('xt-c-al', '<g class="xt-bell">' +
+                        '<path class="xt-fc" d="M24 8.5c-6.3 0-10.5 4.7-10.5 10.8V27l-3.2 5c-.6 1 .1 2.2 1.3 2.2h24.8c1.2 0 1.9-1.2 1.3-2.2l-3.2-5v-7.7C34.5 13.2 30.3 8.5 24 8.5z"/>' +
+                        '<circle class="xt-fc" cx="24" cy="7" r="2.4"/><g class="xt-clap"><circle class="xt-fc" cx="24" cy="38.4" r="3.2"/></g>' +
+                        '<ellipse class="xt-eye xt-fd" cx="19.5" cy="22.5" rx="1.8" ry="2.4"/><ellipse class="xt-eye xt-fd" cx="28.5" cy="22.5" rx="1.8" ry="2.4"/>' +
+                        '<path class="xt-stk" d="M20.5 28q3.5 3.2 7 0"/></g>') },
+                    chat: { f: '#6366f1', d: '#312e81', a: '#4f46e5', k: 'Discuss', svg: SV('xt-c-ch', '<g class="xt-bub">' +
+                        '<path class="xt-fc" d="M17 10H31A9 9 0 0 1 40 19V24A9 9 0 0 1 31 33H23L14.5 39.5 15.8 33.2A9 9 0 0 1 8 24V19A9 9 0 0 1 17 10Z"/>' +
+                        '<ellipse class="xt-eye xt-fd" cx="19.5" cy="19.5" rx="1.9" ry="2.5"/><ellipse class="xt-eye xt-fd" cx="28.5" cy="19.5" rx="1.9" ry="2.5"/>' +
+                        '<circle class="xt-dt" cx="18.5" cy="27" r="1.8" fill="#fff"/><circle class="xt-dt d2" cx="24" cy="27" r="1.8" fill="#fff"/><circle class="xt-dt d3" cx="29.5" cy="27" r="1.8" fill="#fff"/></g>') }
                 };
                 THEMES.danger = THEMES.error;
                 const TH = THEMES[type] || THEMES.info;
-                let g1 = TH.g[0], g2 = TH.g[1], accent = TH.g[1], kicker = TH.k;
-                let iconHtml = `<div class="xt-tile" data-dm-keep>${SV(TH.svg)}</div>`;
 
-                // 3b. Actor / sender DP (Discus message or focus-session activity) with a corner badge
+                // Animated corner badges for sender photos (Discus message / focus session activity)
+                const BADGES = {
+                    chat: { c: '#6366f1', a: '#4f46e5', k: 'Discuss', svg: '<path d="M6.5 3h11A3.5 3.5 0 0 1 21 6.5v6a3.5 3.5 0 0 1-3.5 3.5H12l-4.5 4.2V16h-1A3.5 3.5 0 0 1 3 12.5v-6A3.5 3.5 0 0 1 6.5 3z" fill="#fff" stroke="none"/><circle class="xtb-dot" cx="8.5" cy="9.5" r="1.3" fill="#6366f1" stroke="none"/><circle class="xtb-dot d2" cx="12" cy="9.5" r="1.3" fill="#6366f1" stroke="none"/><circle class="xtb-dot d3" cx="15.5" cy="9.5" r="1.3" fill="#6366f1" stroke="none"/>' },
+                    START: { c: '#10b981', a: '#059669', k: 'Focus started', svg: '<path d="M12 7c-2-1.6-5-2-8.5-1.6v12c3.5-.4 6.5 0 8.5 1.6 2-1.6 5-2 8.5-1.6v-12C17 5 14 5.4 12 7z" fill="#fff" stroke="none"/><path d="M12 7v12" stroke="#10b981" stroke-width="1.5"/><path class="xtb-page" d="M12 7c2-1.6 5-2 8.5-1.6v12c-3.5-.4-6.5 0-8.5 1.6z" fill="#fff" stroke="#10b981" stroke-width="1.3"/>' },
+                    RESUME: { c: '#14b8a6', a: '#0d9488', k: 'Back to focus', svg: '<g class="xtb-spin"><path d="M23 4v6h-6"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></g>' },
+                    BREAK: { c: '#f59e0b', a: '#d97706', k: 'On a break', svg: '<path d="M4.5 10.5h11v4.5a4.5 4.5 0 0 1-4.5 4.5h-2A4.5 4.5 0 0 1 4.5 15z" fill="#fff" stroke="none"/><path d="M15.5 11.5h1.6a2.6 2.6 0 0 1 0 5.2h-1.6"/><path class="xtb-steam" d="M8 3.5c-1.2 1.3 1.2 2.4 0 3.8"/><path class="xtb-steam s2" d="M12 3.5c-1.2 1.3 1.2 2.4 0 3.8"/>' },
+                    STOP: { c: '#ef4444', a: '#dc2626', k: 'Session ended', svg: '<g class="xtb-cap"><path d="M6.5 11.8v4.2c0 1.5 2.4 3 5.5 3s5.5-1.5 5.5-3v-4.2L12 14.4z" fill="#fff" stroke="none"/><path d="M12 4.5L2 9.5l10 5 10-5z" fill="#fff" stroke="#ef4444" stroke-width="1.3"/><g class="xtb-tas"><path d="M20.5 10.3V16"/><circle cx="20.5" cy="17.2" r="1.4" fill="#fff" stroke="none"/></g></g>' }
+                };
+                BADGES.STOP_AT_LIMIT = BADGES.STOP;
+
+                let accent = TH.a, kicker = TH.k, faceHtml, badgeHtml = '';
                 if (avatarUrl) {
-                    let badgeHtml = '';
-                    const BADGE = (bg, fa) => `<span class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full ${bg} border-2 border-white flex items-center justify-center shadow-sm"><i class="fa-solid ${fa} text-white text-[5px]"></i></span>`;
-                    if (actionBadge === 'START' || actionBadge === 'RESUME') { badgeHtml = BADGE('bg-emerald-500', 'fa-play'); accent = '#10b981'; kicker = 'Focus'; }
-                    else if (actionBadge === 'BREAK') { badgeHtml = BADGE('bg-amber-500', 'fa-mug-hot'); accent = '#f59e0b'; kicker = 'Break'; }
-                    else if (actionBadge === 'STOP' || actionBadge === 'STOP_AT_LIMIT') { badgeHtml = BADGE('bg-red-500', 'fa-flag-checkered'); accent = '#ef4444'; kicker = 'Session'; }
-                    else if (type === 'chat') { badgeHtml = BADGE('bg-indigo-500', 'fa-comment'); }
+                    // Sender / actor photo, with the animated badge for what they did
+                    const B = BADGES[actionBadge] || (type === 'chat' ? BADGES.chat : null);
+                    if (B) {
+                        accent = B.a; kicker = B.k;
+                        badgeHtml = `<span class="xt-bdg"><span class="xt-bi" data-dm-keep style="background:${B.c}"><svg viewBox="0 0 24 24" aria-hidden="true">${B.svg}</svg></span></span>`;
+                    }
                     const safeAvatar = String(avatarUrl).replace(/"/g, '&quot;');
-                    iconHtml = `<div class="xt-ava"><img src="${safeAvatar}" onerror="this.onerror=null;this.src='https://ui-avatars.com/api/?name=U&background=4f46e5&color=fff&bold=true'" alt="">${badgeHtml}</div>`;
-                    g1 = g2 = accent;
+                    faceHtml = `<div class="xt-ava"><img src="${safeAvatar}" onerror="this.onerror=null;this.src='https://ui-avatars.com/api/?name=U&background=4f46e5&color=fff&bold=true'" alt=""></div>`;
+                } else {
+                    faceHtml = `<div class="xt-face">${TH.svg}</div>`;
                 }
 
-                const duration = (type === 'error' || type === 'danger' || type === 'warning') ? 4800 : 3600;
+                // 3b. Optional action chip (also what a tap on the toast does)
+                let act = (opts.action && opts.action.label) ? opts.action : null;
+                if (!act) {
+                    if (type === 'chat') act = { label: 'Open', run: () => { window.location.hash = 'chat'; } };
+                    else if (type === 'alert') act = { label: 'View', run: () => { window.location.hash = 'notices'; } };
+                    else if (avatarUrl && BADGES[actionBadge] && actionBadge !== 'chat') act = { label: 'View', run: () => { window.location.hash = 'session-timer'; } };
+                }
 
-                // 4. Build the glass toast
+                // 3c. How long it stays: longer text stays longer (override with opts.duration, or opts.sticky)
+                const plain = (String(title) + ' ' + String(message)).replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').trim();
+                const words = plain ? plain.split(/\s+/).length : 1;
+                let duration = Math.min(7000, Math.max(3200, 2400 + words * 230));
+                if (type === 'error' || type === 'danger' || type === 'warning') duration = Math.max(duration, 4800);
+                if (opts.duration > 0) duration = Math.min(30000, opts.duration);
+                const sticky = !!opts.sticky;
+
+                // 4. Build the pill
                 const hx = String(accent).replace('#', ''), rgb = [0, 2, 4].map(i => parseInt(hx.substr(i, 2), 16) || 0).join(',');
                 const toast = document.createElement('div');
                 toast.id = toastId;
                 toast.setAttribute('role', (type === 'error' || type === 'danger') ? 'alert' : 'status');
                 toast.setAttribute('aria-live', (type === 'error' || type === 'danger') ? 'assertive' : 'polite');
-                toast.className = 'xt-toast';
+                toast.className = 'xt-toast' + (act ? ' xt-has-act' : '') + (sticky ? ' xt-sticky' : '');
                 toast.style.setProperty('--xt-dur', duration + 'ms');
                 toast.style.setProperty('--ar', rgb);
-                toast.style.setProperty('--g1', g1);
-                toast.style.setProperty('--g2', g2);
+                toast.style.setProperty('--fc', TH.f);
+                toast.style.setProperty('--fd', TH.d);
                 toast.innerHTML = `
-                <div class="xt-ico">${iconHtml}</div>
+                <div class="xt-ico">
+                    <svg class="xt-ring" viewBox="0 0 50 50" data-dm-keep aria-hidden="true"><circle class="tr" cx="25" cy="25" r="23.5"/><circle class="pg" cx="25" cy="25" r="23.5"/></svg>
+                    ${faceHtml}${badgeHtml}
+                </div>
                 <div class="xt-body">
-                    <span class="xt-k">${kicker}</span>
+                    <div class="xt-row"><span class="xt-k">${kicker}</span><span class="xt-cnt" data-dm-keep></span></div>
                     <h4 class="xt-t">${title}</h4>
                     ${message ? `<p class="xt-m">${message}</p>` : ''}
                 </div>
-                <div class="xt-prog" data-dm-keep><i></i></div>
+                ${act ? `<button type="button" class="xt-act" data-dm-keep>${window.escapeToastHtml(act.label)}</button>` : ''}
             `;
 
-                // 5. Lifecycle: dismiss / pause / resume
-                let closed = false, timer = null, remaining = duration, startedAt = 0;
-                const arm = () => { startedAt = Date.now(); clearTimeout(timer); timer = setTimeout(() => dismiss(false), remaining); };
-                const pause = () => { if (closed) return; clearTimeout(timer); remaining = Math.max(400, remaining - (Date.now() - startedAt)); toast.classList.add('xt-paused'); };
+                // 5. Lifecycle: dismiss / pause / resume / repeat
+                let closed = false, timer = null, remaining = duration, startedAt = 0, count = 1;
+                const arm = () => { if (sticky) return; startedAt = Date.now(); clearTimeout(timer); timer = setTimeout(() => dismiss(false), remaining); };
+                const pause = () => { if (closed || sticky) return; clearTimeout(timer); remaining = Math.max(400, remaining - (Date.now() - startedAt)); toast.classList.add('xt-paused'); };
                 const resume = () => { if (closed) return; toast.classList.remove('xt-paused'); arm(); };
-                function dismiss(fromDrag) {
+                function dismiss(how) {
                     if (closed) return;
                     closed = true;
                     clearTimeout(timer);
                     if (window._xtCurrent && window._xtCurrent.el === toast) window._xtCurrent = null;
-                    if (fromDrag) {
+                    if (how === 'up' || how === 'left' || how === 'right') {
                         toast.style.transition = 'transform .24s cubic-bezier(.5,0,.9,.4), opacity .2s ease-out';
-                        toast.style.transform = 'translate3d(0,-150%,0)';
+                        toast.style.transform = how === 'up' ? 'translate3d(0,-150%,0)' : (how === 'left' ? 'translate3d(-120%,0,0)' : 'translate3d(120%,0,0)');
                         toast.style.opacity = '0';
                     } else {
                         toast.style.animation = '';
@@ -19550,33 +19668,52 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     }
                     setTimeout(() => { if (toast.isConnected) toast.remove(); }, 300);
                 }
+                function bump() {
+                    if (closed) return;
+                    count++;
+                    const cntEl = toast.querySelector('.xt-cnt'), pgEl = toast.querySelector('.xt-ring .pg'), icoEl = toast.querySelector('.xt-ico');
+                    if (cntEl) { cntEl.textContent = '\u00d7' + count; cntEl.classList.remove('on'); void cntEl.offsetWidth; cntEl.classList.add('on'); }
+                    if (icoEl) { icoEl.classList.remove('xt-wig'); void icoEl.offsetWidth; icoEl.classList.add('xt-wig'); }
+                    if (pgEl) { pgEl.style.animation = 'none'; void pgEl.getBoundingClientRect(); pgEl.style.animation = ''; }
+                    toast.classList.remove('xt-paused');
+                    remaining = duration; arm();
+                    try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) { }
+                }
 
-                // 6. Swipe up to dismiss, hold to pause, tap to open/dismiss
-                let sy = 0, dy = 0, dragging = false, moved = false, pid = null;
+                // 6. Swipe up / left / right to dismiss, hold to pause, tap to open
+                let sx = 0, sy = 0, dx = 0, dy = 0, axis = '', dragging = false, moved = false, pid = null;
                 toast.addEventListener('pointerdown', (e) => {
                     if (e.button > 0) return;
-                    sy = e.clientY; dy = 0; moved = false; dragging = true; pid = e.pointerId;
+                    if (e.target && e.target.closest && e.target.closest('.xt-act')) return;
+                    sx = e.clientX; sy = e.clientY; dx = 0; dy = 0; axis = ''; moved = false; dragging = true; pid = e.pointerId;
                     pause();
                 });
                 toast.addEventListener('pointermove', (e) => {
                     if (!dragging) return;
-                    dy = e.clientY - sy;
-                    if (!moved && Math.abs(dy) > 6) {
+                    dx = e.clientX - sx; dy = e.clientY - sy;
+                    if (!moved && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
                         moved = true;
+                        axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
                         try { toast.setPointerCapture(pid); } catch (_) { }
                         toast.style.animation = 'none';
                         toast.style.filter = 'none';
                         toast.style.transition = 'none';
                     }
                     if (moved) {
-                        toast.style.transform = `translate3d(0,${dy < 0 ? dy : dy * 0.25}px,0)`;
-                        toast.style.opacity = String(Math.max(0.25, 1 + Math.min(0, dy) / 140));
+                        if (axis === 'x') {
+                            toast.style.transform = `translate3d(${dx}px,0,0)`;
+                            toast.style.opacity = String(Math.max(0.25, 1 - Math.abs(dx) / 260));
+                        } else {
+                            toast.style.transform = `translate3d(0,${dy < 0 ? dy : dy * 0.25}px,0)`;
+                            toast.style.opacity = String(Math.max(0.25, 1 + Math.min(0, dy) / 140));
+                        }
                     }
                 });
                 const endDrag = () => {
                     if (!dragging) return;
                     dragging = false;
-                    if (moved && dy < -36) { dismiss(true); return; }
+                    if (moved && axis === 'y' && dy < -36) { dismiss('up'); return; }
+                    if (moved && axis === 'x' && Math.abs(dx) > 70) { dismiss(dx < 0 ? 'left' : 'right'); return; }
                     if (moved) {
                         toast.style.transition = 'transform .34s cubic-bezier(.2,1.3,.3,1), opacity .22s ease-out';
                         toast.style.transform = 'translate3d(0,0,0)';
@@ -19587,16 +19724,18 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                 toast.addEventListener('pointerup', endDrag);
                 toast.addEventListener('pointercancel', endDrag);
 
-                toast.onclick = () => {
+                const go = () => { if (act && typeof act.run === 'function') { try { act.run(); } catch (e) { console.warn('Toast action error:', e); } } dismiss(false); };
+                toast.onclick = (e) => {
+                    if (e && e.target && e.target.closest && e.target.closest('.xt-act')) return;   // the button has its own handler
                     if (moved) return;   // it was a swipe, not a tap
-                    if (type === 'chat') window.location.hash = 'chat';
-                    if (type === 'alert') window.location.hash = 'notices';
-                    dismiss(false);
+                    go();
                 };
+                const actBtn = toast.querySelector('.xt-act');
+                if (actBtn) actBtn.addEventListener('click', (e) => { e.stopPropagation(); go(); });
 
                 // 7. Show it
                 container.appendChild(toast);
-                window._xtCurrent = { el: toast, dismiss };
+                window._xtCurrent = { el: toast, dismiss, bump, key };
                 void toast.offsetWidth;                 // commit the start state so the animation always plays
                 toast.classList.add('xt-in');
                 try { if (navigator.vibrate) navigator.vibrate(type === 'error' || type === 'danger' || type === 'warning' ? [14, 40, 14] : 8); } catch (e) { }
