@@ -15,6 +15,8 @@ Rules when editing:
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
 Change 2026-12-11 (bf): (1) My Classes tab switcher (My Batches / Feed) is now in capital letters. (2) Telegram My Batches cards show the channel's own photo (functions dpIc / dpFill, cached photo shows at once; a letter on a coloured circle when the channel has no photo) instead of the Telegram logo. (3) Telegram login card: glow (box-shadow) removed. (4) Fitness Monitor > Health: the Sync button is gone; the Health tab now syncs by itself about every minute while it is open (setInterval in script fitness-health) and the "Synced ... ago" text stays fresh. Style tg-fix-2026 at the end of the file.
+Change 2026-12-13 (ed): BUDGET MANAGER WIDGET + RESEARCH SEARCH WIDGET (website side, 2 small edits in script native-widgets). (1) window.__exSnap also returns td (spent today), tc (top category of the month {c,a}) and rec (4 latest entries {t,a,y,m,c,s}) for the new Budget Manager widget. (2) window.__exOpen('research|<url encoded text>') opens Nova Research and runs window.NovaResearch.open(text); returns false while NovaResearch is not ready yet.
+Change 2026-12-13 (ec): FOCUS WIDGET + NOVA TILE (website side). (1) window.__exSnap now also returns fs (my sessions of today), fpeers (live peers), fname, ftest for the Focus Session home widget; window.__exOpen('focus') opens Focus Sessions (#session-timer). (2) Scripts nova-tile-head (very early, after gl-app-flag) and nova-tile-run (end of body): they do NOTHING except inside the Quick Settings tile's own window (user agent text EXAMA_NOVA_TILE + the NovaTile bridge): see-through page, only the Nova sheet shows, voice input through Android's recogniser (window.webkitSpeechRecognition stand-in), Nova opens by itself and the window closes when the sheet closes. Admin loader: unchanged (script admin-logo already keeps the student PNG). App part: FLUTTER_CONNECT.md section 0.26.
 Change 2026-12-13 (eb): NOVA TEST > My Result: the summary card (Tests / Average / Best / Day streak + score bars) and the "Test history" heading above the search bar are removed (function homeH in script nq-js). Fix mistakes / Saved / Improve tiles, search, filters and the list are unchanged.
 Change 2026-12-13 (ea): NOVA TEST "Nova sent a broken reply". The batch reader (parse in function batch, script nq-js) needed the whole reply to be one perfect JSON. It now reads every complete question one by one (string-aware scan), so a cut-off reply, text around the JSON, trailing commas, raw new lines or stray backslashes only lose the bad question, not the batch; model "thought" parts are ignored; an unreadable reply is logged in the console ([nova test] unreadable reply) and retried.
 Change 2026-12-13 (dz): NOVA TEST Prepare stayed at 45% with "Slow connection": every batch request was cut at 40 s (timeout) and retried, so no question ever arrived. The timeout is now 110 s, and the waiting note names the real reason (slow answer / too many requests / server busy / connection / broken reply).
@@ -168,6 +170,38 @@ Change 2026-12-12 (b): APP IDENTITY (admin = name "EXAMA ADMIN" + admin logo on 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <script id="gl-app-flag">/* EXAMA app only: just marks that the page runs inside the app (the real loader now shows normally at app start). */(function(){try{if(/EXAMA_APP/i.test(navigator.userAgent)){window.__glInApp=true;document.documentElement.classList.add('gl-boot');setTimeout(function(){try{document.documentElement.classList.remove('gl-boot');}catch(e){}},30000);}}catch(e){}})();</script>
+<script id="nova-tile-head">/* EXAMA Nova Quick Settings tile (2026-12-13). Runs ONLY inside the tile's own window (user agent text EXAMA_NOVA_TILE and the NovaTile bridge). Not in the app, not in a browser. Makes the page see-through except the Nova sheet and gives it voice input through Android's recogniser. */
+(function(){try{
+if(!/EXAMA_NOVA_TILE/.test(navigator.userAgent)||!window.NovaTile)return;
+window.__novaTile=1;
+var st=document.createElement('style');st.id='nova-tile-css';
+st.textContent='html,body{background:transparent!important}body>*:not(#nova-sheet){visibility:hidden!important;pointer-events:none!important}#global-loader,#toast-container{display:none!important}#nova-sheet.on{visibility:visible!important}';
+(document.head||document.documentElement).appendChild(st);
+var cur=null;
+function SR(){this.lang='en-US';this.continuous=false;this.interimResults=false;this.maxAlternatives=1;this.onresult=this.onerror=this.onend=this.onstart=null}
+SR.prototype.start=function(){
+  if(cur&&cur!==this){var o=cur;cur=null;try{o.onend&&o.onend()}catch(e){}}
+  cur=this;
+  try{NovaTile.srStart(String(this.lang||'en-US'),!!this.interimResults)}catch(e){var me=this;cur=null;setTimeout(function(){try{me.onerror&&me.onerror({error:'audio-capture'});me.onend&&me.onend()}catch(x){}},0)}
+};
+SR.prototype.stop=function(){try{NovaTile.srStop()}catch(e){}};
+SR.prototype.abort=function(){this.onresult=this.onerror=this.onend=null;if(cur===this)cur=null;try{NovaTile.srAbort()}catch(e){}};
+window.__novaSR=function(type,data){
+  var r=cur;if(!r)return;
+  try{
+    if(type==='partial'||type==='final'){
+      var arr=JSON.parse(data||'[]'),alts=arr.map(function(t){return{transcript:String(t),confidence:.9}});
+      alts.isFinal=(type==='final');
+      var e={resultIndex:0,results:[alts]};
+      r.onresult&&r.onresult(e);
+    }else if(type==='error'){r.onerror&&r.onerror({error:String(data||'aborted'),message:''})}
+    else if(type==='end'){cur=null;r.onend&&r.onend()}
+  }catch(x){}
+};
+window.SpeechRecognition=window.webkitSpeechRecognition=SR;
+}catch(e){}})();
+</script>
+
 <script id="bn-admin-pre">/* admin never gets the student bottom bar */(function(){try{if(localStorage.getItem('exama_role')==='admin')document.documentElement.classList.add('bn-admin');}catch(e){}})();</script>
 <style id="gl-boot-css">/* EXAMA app only (2026-11-17): until the loader has finished, the page behind it is the LOADER colour (#f8fafc) and not the dark #0f172a, so no black screen shows between the app logo and the website loader. Removed again by hideLoader (class gl-boot) when the loader is hidden. */html.gl-boot,html.gl-boot body{background-color:#f8fafc!important}</style>
 <script id="ar-ready">/* EXAMA app only: tells the app (the Lottie splash) when the home screen is REALLY loaded: the loader step is done AND the first students / exams / results data has arrived (or the person is not logged in). The app then fades the Lottie out, so no empty screen shows. H4 (2026-11-14): the signal now waits until the home view has really been drawn (the data callbacks run BEFORE the 150 ms debounced refreshUI, so the old 350 ms timer could fire on an empty page): at least 700 ms after the data, the visible view must have content, then 2 frames + 150 ms; never longer than 5 s. */(function(){var F=window.__arFlags={};window.__arMark=function(k){try{F[k]=1;window.__arCheck();}catch(e){}};window.__arCheck=function(){try{if(!window.__glInApp||F.done||!F.loader)return;if(window.loggedInMobile&&!(F.students&&F.exams&&F.results))return;F.done=1;var t0=Date.now(),V=['student-view','admin-view','login-view','admin-login-view'];function shown(){for(var i=0;i<V.length;i++){var e=document.getElementById(V[i]);if(e&&!e.classList.contains('hidden-view')&&e.getBoundingClientRect().height>0&&((e.innerText||'').trim().length>20))return true;}return false;}function send(){try{if(window.flutter_inappwebview&&window.flutter_inappwebview.callHandler)window.flutter_inappwebview.callHandler('median','splash.ready',{});}catch(e){}}function paint(){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(send,150);});});}function wait(){var el=Date.now()-t0;if(el>=5000||(el>=700&&shown())){paint();return;}setTimeout(wait,100);}setTimeout(wait,100);}catch(e){}};})();</script>
@@ -56286,8 +56320,20 @@ D.addEventListener('visibilitychange',function(){if(!D.hidden)wake()});
     b.forEach(function(t){var a=Number(t.amount)||0,v=(t.type==='income'?1:-1)*a;if(t.method==='online')on+=v;else if(t.method==='cash')cash+=v;
       if((Number(t.timestamp)||0)>=m0){if(t.type==='income')inc+=a;else exp+=a}});
     if(b.length){r.online=on;r.cash=cash;r.inc=inc;r.exp=exp}
+    /* 2026-12-13 (ed): Budget Manager widget extras. td = spent today, tc = top spending category of the month, rec = the 4 latest entries */
+    if(b.length)try{var z=new Date();z.setHours(0,0,0,0);var t0=z.getTime(),td=0,cs={},tc=null;
+      b.forEach(function(t){var a=Number(t.amount)||0,ts=Number(t.timestamp)||0;if(t.type!=='income'){if(ts>=t0)td+=a;if(ts>=m0){var k=t.category||(t.type==='transfer'?'Transfer':'Other');cs[k]=(cs[k]||0)+a}}});
+      Object.keys(cs).forEach(function(k){if(!tc||cs[k]>tc.a)tc={c:k,a:cs[k]}});
+      r.td=td;if(tc)r.tc=tc;
+      r.rec=b.slice().sort(function(x,y){return(Number(y.timestamp)||0)-(Number(x.timestamp)||0)}).slice(0,4).map(function(t){return{t:String(t.title||t.category||'').slice(0,30),a:Number(t.amount)||0,y:t.type==='income'?'i':'e',m:t.method==='cash'?'c':'o',c:t.category||'',s:Number(t.timestamp)||0}})}catch(e){}
     try{var c=JSON.parse(localStorage.getItem('exama_tg_wg_'+who())),p=JSON.parse(localStorage.getItem('exama_tg_dp_'+who()))||{};
       if(c)r.batches=c.slice(0,6).map(function(x){return{id:x.id,t:x.t,n:x.n||0,f:x.f||0,d:dpThumb(x.id,p[x.id])}})}catch(e){}
+    /* 2026-12-13: Focus Session widget. fs = my sessions of today (+ yesterday's live Evening one), fpeers = live peers, fname / ftest = name + test mode */
+    try{var FT=window.formatDateDDMMYYYY?window.formatDateDDMMYYYY():'',FY=window.formatDateDDMMYYYY?window.formatDateDDMMYYYY(new Date(Date.now()-864e5)):'',SD=window.sessionsDB||[],me=String(who()),
+      lv=function(s){return s.status==='STUDYING'||s.status==='BREAK'||s.status==='OVERTIME_PAUSE'};
+      r.fname=((window.studentsDB||[]).find(function(s){return String(s.mobile)===me})||{}).name||'';r.ftest=!!window.isGlobalTestMode;
+      r.fs=SD.filter(function(s){return String(s.mobile)===me&&(s.dateStr===FT||(s.dateStr===FY&&s.sessionType==='Evening Session'&&lv(s)))}).slice(0,6).map(function(s){return{id:s.id,t:s.sessionType,s:s.status,a:+s.totalStudyMs||0,b:+s.totalBreakMs||0,l:+s.lastToggleTime||0,d:s.dateStr}});
+      r.fpeers=SD.filter(function(s){return s.dateStr===FT&&(s.status==='STUDYING'||s.status==='BREAK')&&String(s.mobile)!==me}).slice(0,6).map(function(s){return{n:s.name||'',s:s.status,a:+s.totalStudyMs||0,l:+s.lastToggleTime||0}})}catch(e){}
     return r};
   window.__exAdd=function(x){
     var $=function(s){return document.querySelector(s)},mo=$('#budget-add-modal');
@@ -56302,6 +56348,13 @@ D.addEventListener('visibilitychange',function(){if(!D.hidden)wake()});
     window.saveBudgetTransaction();return true};
   window.__exOpen=function(w){
     if(!who())return false;
+    if(w==='focus'){location.hash='session-timer';return true}
+    /* 2026-12-13 (ed): Research Search widget. 'research|<url encoded text>' opens Nova Research and searches the text */
+    if(w==='research'||String(w).indexOf('research|')===0){
+      var q='';try{q=decodeURIComponent(String(w).slice(9).replace(/\+/g,' '))}catch(e){q=String(w).slice(9)}
+      q=q.replace(/\s+/g,' ').trim().slice(0,200);
+      if(!window.NovaResearch)return false;
+      window.NovaResearch.open(q||undefined);return true}
     if(w==='classes'||w.indexOf('tg|')===0){window.__tgGoto=w.slice(3)||null;if(location.hash==='#tg-lectures'&&window.tgOpen)window.tgOpen();else location.hash='tg-lectures';return true}
     location.hash='budget-manager';
     if(w==='income'||w==='expense')setTimeout(function(){
@@ -56309,6 +56362,33 @@ D.addEventListener('visibilitychange',function(){if(!D.hidden)wake()});
       var x=document.querySelector('input[name="budget-type"][value="'+w+'"]');if(x){x.checked=true;x.dispatchEvent(new Event('change',{bubbles:true}));if(window.toggleBudgetCategoryFields)window.toggleBudgetCategoryFields()}},600);
     return true};
 })();
+</script>
+<script id="nova-tile-run">/* EXAMA Nova Quick Settings tile (2026-12-13): opens Nova hands-free as soon as the page is ready and tells the window when to close. Only in the tile's own window. */
+(function(){try{
+if(!window.__novaTile||!window.NovaTile)return;
+var t0=Date.now(),opened=false,tries=0,watching=false,wasOn=false;
+function done(m){try{NovaTile.close(m||'')}catch(e){}}
+function watch(){
+  var sh=document.getElementById('nova-sheet');if(!sh||watching)return;watching=true;
+  var chk=function(){var on=sh.classList.contains('on');if(on&&!wasOn){wasOn=true;try{NovaTile.ready()}catch(e){}}else if(!on&&wasOn){done('')}};
+  try{new MutationObserver(chk).observe(sh,{attributes:true,attributeFilter:['class']})}catch(e){}
+  chk();
+}
+var mob='';try{mob=localStorage.getItem('exama_mob')||''}catch(e){}
+if(!mob){done('Open EXAMA and log in first.');return}
+try{if(localStorage.getItem('exama_lock_'+mob)==='1'){NovaTile.openApp('lock');return}}catch(e){}   /* the app lock must not be skipped */
+(function w(){
+  if(Date.now()-t0>30000){done('Nova could not start. Open EXAMA once and try again.');return}
+  var sh=document.getElementById('nova-sheet');
+  if(sh&&sh.classList.contains('on')){watch();return}
+  if(!opened){
+    if(window.loggedInMobile&&typeof window.NovaShake==='function'){opened=true;tries++;try{window.NovaShake()}catch(e){}setTimeout(function(){watch()},400)}
+  }else if(!(sh&&sh.classList.contains('on'))){
+    if(tries<4){opened=false}else{done('Nova is not available right now.');return}   /* Nova refused (an exam is open, ...): try a few times, then close */
+  }
+  setTimeout(w,300);
+})();
+}catch(e){}})();
 </script>
 </body>
 
