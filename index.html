@@ -55553,7 +55553,7 @@ html body #budget-track-view>div:first-child button:active{background:rgba(52,21
 .a-rise{animation:xlRise 1.5s ease-in infinite}.d2{animation-delay:.5s!important}.d3{animation-delay:1s!important}
 .a-spin{animation:xlSpin 1.4s linear infinite}.a-pulse{animation:xlPulse 1.3s ease-in-out infinite}
 .a-draw{stroke-dasharray:100;animation:xlDraw 1.5s ease-in-out infinite}.a-fly{animation:xlFly 1.5s ease-in-out infinite}
-.a-drop{animation:xlDrop 1.1s ease-in infinite}.a-lid{animation:xlLid 1.2s ease-in-out infinite}.a-scan{animation:xlScan 1.4s ease-in-out infinite alternate}
+.a-drop{animation:xlDrop 1.2s ease-in infinite}.a-lid{animation:xlLid 1.2s ease-in-out infinite}.a-scan{animation:xlScan 1.4s ease-in-out infinite alternate}
 @keyframes xlIn{from{opacity:0;transform:scale(.85)}}@keyframes xlRun{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
 @keyframes xlRise{0%{opacity:0;transform:translateY(20px)}35%{opacity:1}100%{opacity:0;transform:translateY(-28px) scale(.6)}}
 @keyframes xlSpin{to{transform:rotate(360deg)}}@keyframes xlPulse{50%{transform:scale(1.12);opacity:.55}}
@@ -55648,7 +55648,9 @@ var KINDS = [
   [/^(Saving|Updating|Creating exam|Reordering|Rotating|Ending)/i, 'save', '#0f766e', 'Writing your changes']
 ];
 var FOCUS = { START: ['Starting your focus session', 'Timer is getting ready', '#7c3aed'], BREAK: ['Starting your break', 'Rest your eyes for a bit', '#b45309'], RESUME: ['Resuming focus', 'Back to it', '#4338ca'], STOP: ['Saving your session', 'Adding up your focus time', '#0f9f6e'], ABSENT: ['Marking absent', 'Updating today’s record', '#e0425a'] };
-var el, kind = '', t0 = 0, timer = 0;
+var el, kind = '', t0 = 0, timer = 0, hideG = null, later = [], failed = false;
+/* one full animation loop per art (ms); the loader closes only at the end of a loop, never before MIN */
+var MIN = 2000, LOOP = { up: 1500, photo: 2800, START: 1400, RESUME: 1400, BREAK: 1500, STOP: 1500, ABSENT: 1500, save: 1500, lock: 1300, otp: 1300, send: 1500, down: 1200, pub: 1300, del: 1200 };
 function find(m) { if (typeof m !== 'string') return null; for (var i = 0; i < KINDS.length; i++) if (KINDS[i][0].test(m)) return KINDS[i]; return null; }
 function isOn() { return !!el && el.classList.contains('on'); }
 function show(m, k) {
@@ -55656,16 +55658,25 @@ function show(m, k) {
   if (!el) { el = document.createElement('div'); el.id = 'xl'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite'); document.body.appendChild(el); }
   var art = k[1], title = m.replace(/[.…]+$/, ''), hint = k[3], c = k[2];
   if (art === 'focus') { var a = window.__fsAction === 'STOP_AT_LIMIT' ? 'STOP' : window.__fsAction, f = FOCUS[a] || FOCUS.START; art = FOCUS[a] ? a : 'START'; title = f[0]; hint = f[1]; c = f[2]; }
-  if (!isOn()) t0 = Date.now();
-  if (kind !== art || !isOn()) { kind = art; el.innerHTML = '<div class="xc" style="--c:' + c + '"><svg viewBox="0 0 128 108" aria-hidden="true">' + ART[art] + '</svg><b></b><small></small><div class="xp"><i></i></div></div>'; el.classList.add('on'); }
+  if (kind !== art || !isOn()) { kind = art; t0 = Date.now(); el.innerHTML = '<div class="xc" style="--c:' + c + '"><svg viewBox="0 0 128 108" aria-hidden="true">' + ART[art] + '</svg><b></b><small></small><div class="xp"><i></i></div></div>'; el.classList.add('on'); el.querySelector('.xp i').style.animationDuration = LOOP[art] + 'ms'; }
   var n = title.match(/(\d+) of (\d+)/), bar = el.querySelector('.xp');
   el.querySelector('b').textContent = title; el.querySelector('small').textContent = hint;
   bar.classList.toggle('det', !!n); bar.firstChild.style.width = n ? Math.max(8, (n[1] - 1) / n[2] * 100) + '%' : '';
 }
-function hide(now) {
+function hide() {
   if (!isOn()) return; clearTimeout(timer);
-  function off() { el.classList.remove('on'); kind = ''; }
-  if (now) off(); else timer = setTimeout(off, Math.max(0, 500 - (Date.now() - t0)));
+  var L = LOOP[kind] || 1500, gone = Date.now() - t0;
+  timer = setTimeout(off, Math.ceil(Math.max(MIN, gone) / L) * L - gone);
+}
+/* loader really closed: now run the held global-loader exit, then the held toasts */
+function off() {
+  el.classList.remove('on'); kind = '';
+  var g = hideG, q = later; hideG = null; later = [];
+  /* light tick when a task finishes; none if it ended with an error toast */
+  if (!failed) { try { navigator.vibrate && navigator.vibrate(30); } catch (e) { } }
+  failed = false;
+  if (g) g();
+  q.forEach(function (f) { try { f(); } catch (e) { console.warn(e); } });
 }
 function install() {
   var s = window.showLoader, h = window.hideLoader, g = window.__glText;
@@ -55673,11 +55684,16 @@ function install() {
   window.showLoader = function (m) {
     var k = find(m);
     if (k) { h.call(window); return show(m, k); }
-    hide(true); return s.apply(this, arguments);
+    hideG = null; if (isOn()) hide(); return s.apply(this, arguments);
   };
   window.showLoader.__qp = s.__qp;
-  window.hideLoader = function () { if (isOn()) return hide(); return h.apply(this, arguments); };
+  window.hideLoader = function () { if (isOn()) { hideG = function () { h.call(window); }; return hide(); } return h.apply(this, arguments); };
   window.hideLoader.__qp = h.__qp;
+  var st = window.showToast;
+  if (st) {
+    window.showToast = function () { if (isOn()) { var a = arguments, me = this; if (a[2] === 'error') failed = true; later.push(function () { st.apply(me, a); }); return; } return st.apply(this, arguments); };
+    for (var p in st) window.showToast[p] = st[p];
+  }
   if (g) window.__glText = function (m) { var k = find(m); if (isOn() && k) return show(m, k); return g.apply(this, arguments); };
   return true;
 }
