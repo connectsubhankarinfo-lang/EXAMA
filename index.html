@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-14 (eg): LET'S ASK IT + DISCUSS STAR. (1) Let's Ask It: Feed / My doubts now use the Exams folder tabs (liquid .ft-plate, #db-tabs[data-t]; paint() only toggles .on); doubt cards redone (function card: subject / chapter chips, answer avatar stack, solved tint, pill Answer button). (2) Discuss: Star / Unstar in the long-press menu (pill star next to the dots + row in the dots menu), star badge in the bubble, stars saved on the device per student (localStorage exama_stars_<mobile>, window.exStars). (3) Media, links and docs screen: new look, folder tabs, 4th tab Starred (tap = jump to the message). Style dq-ui-2026-eg, script exstars-js-2026-eg at the end of the file.
 Change 2026-12-11 (bf): (1) My Classes tab switcher (My Batches / Feed) is now in capital letters. (2) Telegram My Batches cards show the channel's own photo (functions dpIc / dpFill, cached photo shows at once; a letter on a coloured circle when the channel has no photo) instead of the Telegram logo. (3) Telegram login card: glow (box-shadow) removed. (4) Fitness Monitor > Health: the Sync button is gone; the Health tab now syncs by itself about every minute while it is open (setInterval in script fitness-health) and the "Synced ... ago" text stays fresh. Style tg-fix-2026 at the end of the file.
 Change 2026-12-13 (ef): VERSION 7.0.1. The version text under the loader (class gl-ver) changed from V5.0.1 to V7.0.1. Nothing else in this file changed. The app side (pubspec.yaml version, AppConfig.appVersion, GitHub release tag) must be set to 7.0.1 too: see FLUTTER_CONNECT.md section 0.1.
 Change 2026-12-14 (ef): SOS TILE FIX (website side). window.__sosInfo (next to window.sosSendNow, in the SOS module) returns {rt, key, dev, nm, tg} and window.__exSnap now adds it as key sos. Before, the page never sent key sos, so SosCore.info() was always null and the tile said SOS is not ready.
@@ -6926,10 +6927,11 @@ window.rtSayStop=function(){live.slice().forEach(function(s){try{s.stop();}catch
                     <button type="button" class="cmp-bk" onclick="closeChatMediaPanel()" aria-label="Back"><i class="fa-solid fa-arrow-left"></i></button>
                     <div class="cmp-tt"><b>Media, links and docs</b><small id="cmp-sub">Loading…</small></div>
                 </div>
-                <div class="cmp-tabs" role="tablist">
+                <div class="cmp-tabs" role="tablist" data-i="0"><span class="ft-plate" aria-hidden="true"></span>
                     <button type="button" class="cmp-tab on" data-t="media" onclick="setChatMediaTab('media')">Media <i id="cmp-n-media">0</i></button>
                     <button type="button" class="cmp-tab" data-t="docs" onclick="setChatMediaTab('docs')">Docs <i id="cmp-n-docs">0</i></button>
                     <button type="button" class="cmp-tab" data-t="links" onclick="setChatMediaTab('links')">Links <i id="cmp-n-links">0</i></button>
+                    <button type="button" class="cmp-tab" data-t="starred" onclick="setChatMediaTab('starred')"><i class="fa-solid fa-star" style="background:none;padding:0;min-width:0;font-size:11px;margin:0 3px 0 0"></i>Starred <i id="cmp-n-starred">0</i></button>
                 </div>
                 <div id="cmp-body" class="cmp-body"></div>
             </div>
@@ -9101,7 +9103,7 @@ textarea.pf-in{resize:none;min-height:96px;line-height:1.4}
             <button type="button" class="db-lbb" data-db="stats" aria-label="My progress" title="My progress"><i class="fa-solid fa-ranking-star"></i></button>
         </div>
         <div class="db-sr"><i class="fa-solid fa-magnifying-glass"></i><input id="db-q" placeholder="Search doubts, subjects, names" autocomplete="off"></div>
-        <div class="db-tabs" id="db-tabs"></div>
+        <div class="db-tabs" id="db-tabs" data-t="feed" role="tablist"><span class="ft-plate" aria-hidden="true"></span><button type="button" role="tab" data-db="tab" data-v="feed" class="on"><i class="fa-solid fa-compass"></i><span>Feed</span></button><button type="button" role="tab" data-db="tab" data-v="mine"><i class="fa-solid fa-circle-user"></i><span>My doubts</span></button></div>
     </div>
     <div class="db-body">
         <div class="db-bar"><div class="db-subs" id="db-subjs"></div></div>
@@ -9814,7 +9816,7 @@ function openStats() { S.stats = true; statsPaint(); $('db-stats').classList.rem
 function closeStats() { S.stats = false; const e = $('db-stats'); if (e) e.classList.add('hidden-view'); }
 function paint() {
     const list = $('db-list'); if (!list) return;
-    $('db-tabs').innerHTML = [['feed', 'Feed'], ['mine', 'My doubts']].map(t => `<button type="button" data-db="tab" data-v="${t[0]}" class="${S.tab === t[0] ? 'on' : ''}">${t[1]}</button>`).join('');
+    { const tb = $('db-tabs'); tb.dataset.t = S.tab; tb.querySelectorAll('button').forEach(b => { const on = b.dataset.v === S.tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }); }
     const subs = [...new Set(S.list.filter(d => S.tab !== 'feed' || d.status !== 'resolved').map(d => d.subject).filter(Boolean))].sort(), isTop = S.tab === 'top';
     if (S.subj && !subs.includes(S.subj)) S.subj = '';
     S.filter = 'all'; $('db-subjs').style.display = isTop ? 'none' : '';
@@ -9830,13 +9832,16 @@ function paint() {
     if (lv && vw && lv.scrollHeight - lv.clientHeight < 120) vw.classList.remove('db-fold');
 }
 function card(d) {
-    const r = reps(d), win = r.some(x => x.helpful), ic = subIc(d.subject), done = d.status === 'resolved';
+    const r = reps(d), ic = subIc(d.subject), done = d.status === 'resolved', ok = r.some(x => x.helpful || likeInfo(x).ok);
     const at = `data-db="view" data-id="${esc(d.id)}" data-rid="" data-img="${esc(d.id)}"`;
     const pic = d.hasImg && imgLive(d.ts) && !S.gone.has(d.id) ? (S.imgs[d.id] ? `<div class="db-pic ok" ${at}>${picInner(S.imgs[d.id], true)}</div>` : `<div class="db-pic sk" ${at}></div>`) : '';
-    return `<div class="db-card s-${esc(d.status)}" style="--c:${ic[2]}" data-db="open" data-id="${esc(d.id)}"><div class="db-top">${av(d.mobile, d.name, d.role)}<div class="db-who"><b>${esc(d.name)}</b><small>${ago(d.ts)}${d.subject ? ` · <span class="db-sjn"><i class="fa-solid ${ic[1]}"></i>${esc(d.subject)}</span>` : ''}</small></div><span class="db-st db-st-${esc(d.status)}">${done ? 'solved' : esc(d.status)}</span></div>
-<p class="db-q">${esc(d.text)}</p>${d.chapter ? `<div class="db-tags"><em class="db-ch">${esc(d.chapter)}</em></div>` : ''}${pic}
-<div class="db-stat"><span class="db-n"><i class="fa-regular fa-comment-dots"></i> ${r.length} ${r.length === 1 ? 'answer' : 'answers'}</span></div>
-<div class="db-actb"><button type="button" class="pri" data-db="open" data-id="${esc(d.id)}"><i class="fa-regular fa-comment"></i> ${done ? 'View solution' : 'Answer'}</button></div></div>`;
+    const stack = r.slice(-3).map(x => av(x.mobile, x.name, x.role)).join('');
+    return `<div class="db-card s-${esc(d.status)} ${done ? 'dq-done' : ''}" style="--c:${ic[2]}" data-db="open" data-id="${esc(d.id)}">
+<div class="db-top">${av(d.mobile, d.name, d.role)}<div class="db-who"><b>${esc(d.name)}</b><small>${ago(d.ts)}</small></div><span class="db-st db-st-${esc(d.status)}">${done ? '<i class="fa-solid fa-circle-check"></i> solved' : esc(d.status)}</span></div>
+<div class="dq-chips">${d.subject ? `<span class="dq-chip"><i class="fa-solid ${ic[1]}"></i>${esc(d.subject)}</span>` : ''}${d.chapter ? `<span class="dq-chip ch">${esc(d.chapter)}</span>` : ''}</div>
+<p class="db-q">${esc(d.text)}</p>${pic}
+<div class="dq-ft"><div class="db-stat">${stack ? `<span class="dq-stack">${stack}</span>` : ''}<span class="db-n">${r.length ? r.length + (r.length === 1 ? ' answer' : ' answers') : 'No answers yet'}${ok ? ' <i class="fa-solid fa-circle-check dq-ok"></i>' : ''}</span></div>
+<div class="db-actb"><button type="button" class="pri" data-db="open" data-id="${esc(d.id)}">${done ? 'View solution' : 'Answer'} <i class="fa-solid fa-arrow-right"></i></button></div></div></div>`;
 }
 
 /* ---------- thread ---------- */
@@ -12054,9 +12059,12 @@ setInterval(() => { attach(); tiles(); }, 1500);
                     const body = $('cmp-body'); if (!body) return;
                     const items = cache[tab] || [];
                     ['media', 'docs', 'links'].forEach((k) => { const n = $('cmp-n-' + k); if (n) n.textContent = cache[k].length; });
+                    { const n = $('cmp-n-starred'); if (n) n.textContent = window.exStars ? window.exStars.list().length : 0; }
                     document.querySelectorAll('#chat-media-panel .cmp-tab').forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
+                    { const tb = document.querySelector('#chat-media-panel .cmp-tabs'); if (tb) tb.dataset.i = ['media', 'docs', 'links', 'starred'].indexOf(tab); }
                     const sub = $('cmp-sub');
-                    if (sub) sub.textContent = `${cache.media.length} photos · ${cache.docs.length} docs · ${cache.links.length} links`;
+                    if (sub) sub.textContent = `${cache.media.length} photos · ${cache.docs.length} docs · ${cache.links.length} links · ${window.exStars ? window.exStars.list().length : 0} starred`;
+                    if (tab === 'starred') { body.innerHTML = window.exStars ? window.exStars.panelHtml() : ''; return; }
                     let html = '';
                     if (!items.length) {
                         const em = { media: ['fa-image', 'No photos shared yet'], docs: ['fa-file-pdf', 'No documents shared yet'], links: ['fa-link', 'No links shared yet'] }[tab];
@@ -12079,6 +12087,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
                     collect(); render(); p.classList.remove('hidden');
                     const b = $('cmp-body'); if (b) b.scrollTop = 0;
                 };
+                window.chatMediaRefresh = function () { collect(); render(); };
                 window.closeChatMediaPanel = function () { const p = $('chat-media-panel'); if (p) p.classList.add('hidden'); };
                 window.setChatMediaTab = function (t) { tab = t; render(); const b = $('cmp-body'); if (b) b.scrollTop = 0; };
                 window.chatMediaOpen = function (url) { if (window.openFullScreenImage) window.openFullScreenImage(url); };
@@ -56425,6 +56434,167 @@ try{if(localStorage.getItem('exama_lock_'+mob)==='1'){NovaTile.openApp('lock');r
 })();
 }catch(e){}})();
 </script>
+<style id="dq-ui-2026-eg">
+/* ===== Let's Ask It: Exams folder tabs + new post cards ===== */
+#doubt-board-view .db-hd.hdr-p{padding-bottom:0!important;border-radius:0 0 26px 26px!important;box-shadow:none;transition:padding-bottom .28s}
+#doubt-board-view.db-fold .db-hd.hdr-p{padding-bottom:16px!important}
+#doubt-board-view .db-hd>.db-tabs{--ft-bg:#fff8f3;position:relative;display:flex;align-items:flex-end;gap:0;padding:0;background:none;border:0;border-radius:0;margin:14px calc(-1 * var(--gr,16px)) 0 calc(-1 * var(--gl,16px));width:auto;max-width:none}
+#doubt-board-view .db-hd>.db-tabs button{position:relative;z-index:1;flex:1 1 0;min-width:0;height:52px;padding:6px 8px 0;display:flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:22px 22px 0 0;background:transparent;box-shadow:none;color:rgba(255,255,255,.92);font-style:italic;font-weight:800;font-size:clamp(12px,3.6vw,15px);letter-spacing:.1em;text-transform:uppercase;transition:color .3s}
+#doubt-board-view .db-hd>.db-tabs button.on{background:transparent;color:#f2491b;box-shadow:none}
+#doubt-board-view .db-hd>.db-tabs button i{font-size:clamp(11px,3.2vw,14px)}
+#doubt-board-view .db-hd>.db-tabs button:active{transform:none}
+#db-tabs[data-t="mine"] .ft-plate{left:50%;right:0;transition:right .5s cubic-bezier(.22,1,.36,1),left .5s cubic-bezier(.22,1,.36,1) .07s}
+#db-tabs[data-t="mine"] .ft-plate::before{opacity:1}
+#db-tabs[data-t="mine"] .ft-plate::after{opacity:0}
+#doubt-board-view .db-sr{box-shadow:0 8px 22px -12px rgba(120,30,0,.55)}
+#doubt-board-view .db-list{gap:14px;padding:12px 14px 110px}
+#doubt-board-view .db-card{position:relative;overflow:hidden;background:#fff;border:1px solid #f6e4d8;border-radius:24px;padding:16px 16px 14px 21px;box-shadow:0 1px 2px rgba(60,30,10,.04),0 14px 28px -18px rgba(242,73,27,.45);transition:transform .2s,box-shadow .2s}
+#doubt-board-view .db-card::before{content:"";position:absolute;left:0;top:16px;bottom:16px;width:5px;border-radius:0 6px 6px 0;background:var(--c,#f2491b)}
+#doubt-board-view .db-card:active{transform:scale(.988)}
+#doubt-board-view .db-card.dq-done{background:linear-gradient(180deg,#f3fcf6,#fff 60%)}
+#doubt-board-view .db-card.dq-done::before{background:#16a34a}
+.dq-chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 8px}
+.dq-chips:empty{display:none}
+.dq-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:5px 11px;border-radius:999px;font-size:11px;font-weight:800;color:var(--c,#f2491b);background:color-mix(in srgb,var(--c,#f2491b) 12%,#fff)}
+.dq-chip.ch{color:#7a6a60;background:#f7efe9}
+#doubt-board-view .db-card .db-q{font-size:15.5px;line-height:1.5;font-weight:700;color:#1c1410;margin:6px 0 0;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#doubt-board-view .db-card .db-pic{margin-top:12px;border-radius:18px;overflow:hidden}
+.dq-ft{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;padding-top:12px;border-top:1px dashed #f1ddd0}
+.dq-ft .db-stat{display:flex;align-items:center;gap:9px;min-width:0;margin:0;padding:0}
+.dq-stack{display:flex}.dq-stack .sv-av{width:26px;height:26px;border:2px solid #fff;margin-left:-8px}.dq-stack .sv-av:first-child{margin-left:0}
+.dq-ft .db-n{font-size:12px;font-weight:800;color:#8a7a70;white-space:nowrap}
+.dq-ok{color:#16a34a}
+.dq-ft .db-actb{margin:0;padding:0;flex-shrink:0;border:0}
+.dq-ft .db-actb button.pri{width:auto;display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border:0;border-radius:999px;background:linear-gradient(135deg,#f2491b,#ff8a3d);color:#fff;font-size:12.5px;font-weight:900;box-shadow:0 8px 16px -8px rgba(242,73,27,.8)}
+#doubt-board-view .db-empty{margin:18px 6px;padding:34px 20px;border:2px dashed #f1ddd0;border-radius:24px;background:#fffdfb;color:#8a7a70;font-weight:700;line-height:1.6;text-align:center}
+
+/* ===== Discuss: star ===== */
+.st-badge{font-size:9px;color:#f5b301;margin-right:3px}
+.st-pbtn{width:28px;height:28px;flex-shrink:0;border-radius:50%;display:flex;align-items:center;justify-content:center;border:0;background:none;color:#9aa5ad;font-size:15px}
+.st-pbtn.on{color:#f5b301}.st-pbtn:hover{background:#f3f4f6}
+
+/* ===== Discuss: Media, links, docs + Starred screen ===== */
+#chat-media-panel{background:#f4f7f6}
+#chat-media-panel .cmp-hd{background:#0e8577;padding-bottom:6px}
+#chat-media-panel .cmp-tt b{font-size:17px;font-weight:800}
+#chat-media-panel .cmp-tabs{--ft-bg:#f4f7f6;position:relative;align-items:flex-end;background:#0e8577;padding:0}
+#chat-media-panel .cmp-tabs .ft-plate{bottom:-1px;left:calc(var(--n,0)*25%);right:calc((3 - var(--n,0))*25%)}
+#chat-media-panel .cmp-tabs[data-i="0"]{--n:0}#chat-media-panel .cmp-tabs[data-i="1"]{--n:1}#chat-media-panel .cmp-tabs[data-i="2"]{--n:2}#chat-media-panel .cmp-tabs[data-i="3"]{--n:3}
+#chat-media-panel .cmp-tabs:not([data-i="0"]) .ft-plate::before{opacity:1}
+#chat-media-panel .cmp-tabs[data-i="3"] .ft-plate::after{opacity:0}
+#chat-media-panel .cmp-tab{position:relative;z-index:1;flex:1 1 0;min-width:0;height:48px;padding:4px 2px 0;border:0;font-size:11.5px;letter-spacing:.05em;color:rgba(255,255,255,.82);transition:color .3s;white-space:nowrap}
+#chat-media-panel .cmp-tab.on{color:#0e8577;border:0}
+#chat-media-panel .cmp-tab i{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:rgba(255,255,255,.2);font-size:10px;line-height:18px;opacity:1}
+#chat-media-panel .cmp-tab.on i{background:#d9f3ee;color:#0e8577}
+#chat-media-panel .cmp-body{background:#f4f7f6;padding-top:4px}
+#chat-media-panel .cmp-mon{background:transparent;color:#4b6a66;padding:12px 16px 6px}
+#chat-media-panel .cmp-grid{gap:6px;padding:2px 12px 6px}
+#chat-media-panel .cmp-th{border-radius:14px;box-shadow:0 4px 12px -6px rgba(0,0,0,.35)}
+#chat-media-panel .cmp-row{width:auto;margin:6px 12px;border:1px solid #e6eeec;border-radius:18px;padding:11px 12px;box-shadow:0 6px 16px -12px rgba(14,133,119,.6)}
+#chat-media-panel .cmp-ic{border-radius:14px;width:44px;height:44px}
+#chat-media-panel .cmp-empty{margin:28px 16px;padding:40px 20px;border:2px dashed #d3e4e0;border-radius:24px;background:#fff}
+.cmp-empty small{font-size:12px;font-weight:600;opacity:.8}
+.st-c{margin:8px 12px;padding:12px 14px;border-radius:18px;background:#fff;border:1px solid #e6eeec;box-shadow:0 6px 16px -12px rgba(14,133,119,.6);cursor:pointer}
+.st-c:active{background:#f6fbfa}
+.st-h{display:flex;align-items:center;gap:8px}
+.st-h b{font-size:13px;font-weight:800;color:#0e8577;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-h span{margin-left:auto;font-size:11px;font-weight:700;color:#8696a0;white-space:nowrap}
+.st-un{width:30px;height:30px;flex-shrink:0;border-radius:50%;border:0;background:#fff7dc;color:#f5b301;display:flex;align-items:center;justify-content:center;font-size:13px}
+.st-t{margin:8px 0 0;font-size:14px;line-height:1.5;color:#111b21;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.st-im{display:flex;gap:6px;margin-top:8px;overflow:hidden}
+.st-im img{width:72px;height:72px;object-fit:cover;border-radius:12px;background:#e9edef;flex-shrink:0}
+.st-tg{display:inline-flex;align-items:center;gap:6px;max-width:100%;margin:8px 6px 0 0;padding:5px 10px;border-radius:999px;background:#eef6f4;color:#245a53;font-size:11.5px;font-weight:800}
+.st-tg span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style>
+<script id="exstars-js-2026-eg">
+/* Discuss: Star messages (private, saved on this device per student). Long-press a message > Star, or the star next to the dots. Shown in Media, links and docs > Starred. */
+(function () {
+  var W = window, D = document;
+  function key() { return 'exama_stars_' + (W.loggedInMobile || 'x'); }
+  function load() { try { return JSON.parse(localStorage.getItem(key()) || '{}') || {}; } catch (e) { return {}; } }
+  function save(o) { try { localStorage.setItem(key(), JSON.stringify(o)); } catch (e) { } }
+  function esc(s) { return W.escHtml ? W.escHtml(s) : String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function find(id) { var a = [].concat(W.chatDB || [], W.olderChatDB || []); for (var i = 0; i < a.length; i++) if (a[i] && a[i].id === id) return a[i]; return null; }
+  function short(u) { return u && String(u).length < 600 ? u : ''; }
+  function snap(m) {
+    return { id: m.id, ts: m.timestamp || Date.now(), at: Date.now(), name: m.name || '', text: String(m.text || '').slice(0, 600),
+      imgs: (m.imgUrls || []).map(short).filter(Boolean).slice(0, 4), docs: (m.docUrls || []).filter(function (d) { return d && short(d.url); }).slice(0, 3).map(function (d) { return { url: d.url, name: d.name || 'Document' }; }),
+      link: short(m.linkUrl), audio: !!m.audioUrl, poll: !!m.poll };
+  }
+  function refresh() { try { paint(); var p = D.getElementById('chat-media-panel'); if (p && !p.classList.contains('hidden') && W.chatMediaRefresh) W.chatMediaRefresh(); } catch (e) { } }
+  var S = W.exStars = {
+    has: function (id) { return !!load()[id]; },
+    list: function () { var o = load(); return Object.keys(o).map(function (k) { return o[k]; }).sort(function (a, b) { return (b.at || 0) - (a.at || 0); }); },
+    unstar: function (id) { var o = load(); delete o[id]; save(o); refresh(); },
+    toggle: function (id) {
+      var o = load();
+      if (o[id]) { delete o[id]; save(o); refresh(); return false; }
+      var m = find(id); if (!m) { W.showToast && W.showToast('Cannot star', 'Message not found.', 'warning'); return false; }
+      o[id] = snap(m); save(o); refresh(); W.showToast && W.showToast('Starred', 'Saved in Media, links and docs > Starred', 'success'); return true;
+    },
+    panelHtml: function () {
+      var a = S.list();
+      if (!a.length) return '<div class="cmp-empty"><i class="fa-regular fa-star"></i>No starred messages yet<small>Long-press a message and tap Star to keep it here</small></div>';
+      return a.map(function (it) {
+        var d = it.ts ? new Date(it.ts).toLocaleDateString([], { day: 'numeric', month: 'short' }) + ', ' + new Date(it.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        var tags = (it.docs || []).map(function (x) { return '<span class="st-tg"><i class="fa-solid fa-file-pdf"></i><span>' + esc(x.name) + '</span></span>'; }).join('');
+        if (it.link) { var h = it.link; try { h = new URL(it.link).hostname.replace(/^www\./, ''); } catch (e) { } tags += '<span class="st-tg"><i class="fa-solid fa-link"></i><span>' + esc(h) + '</span></span>'; }
+        if (it.audio) tags += '<span class="st-tg"><i class="fa-solid fa-microphone"></i><span>Voice message</span></span>';
+        if (it.poll) tags += '<span class="st-tg"><i class="fa-solid fa-square-poll-vertical"></i><span>Poll</span></span>';
+        return '<div class="st-c" data-st="jump" data-id="' + esc(it.id) + '"><div class="st-h"><b>' + esc(it.name || 'Someone') + '</b><span>' + esc(d) + '</span><button type="button" class="st-un" data-st="un" data-id="' + esc(it.id) + '" aria-label="Remove star"><i class="fa-solid fa-star"></i></button></div>'
+          + (it.text ? '<p class="st-t">' + esc(it.text) + '</p>' : '')
+          + ((it.imgs || []).length ? '<div class="st-im">' + it.imgs.map(function (u) { return '<img loading="lazy" src="' + esc(u) + '" alt="" data-st="img" data-u="' + esc(u) + '" onerror="this.remove()">'; }).join('') + '</div>' : '')
+          + (tags ? '<div>' + tags + '</div>' : '') + '</div>';
+      }).join('');
+    }
+  };
+  D.addEventListener('click', function (e) {
+    var t = e.target.closest && e.target.closest('#cmp-body [data-st]'); if (!t) return;
+    var k = t.getAttribute('data-st'), id = t.getAttribute('data-id') || (t.closest('[data-id]') || {}).getAttribute && t.closest('[data-id]').getAttribute('data-id');
+    e.stopPropagation();
+    if (k === 'un') S.unstar(id);
+    else if (k === 'img') { if (W.openFullScreenImage) W.openFullScreenImage(t.getAttribute('data-u')); }
+    else if (W.chatMediaJump) W.chatMediaJump(id);
+  }, true);
+  function paint() {
+    var L = D.getElementById('chat-messages'); if (!L) return; var s = load();
+    L.querySelectorAll('[id^="chat-msg-"]').forEach(function (el) {
+      var id = el.id.slice(9), on = !!s[id], b = el.querySelector('.st-badge');
+      if (on && !b) { var t = el.querySelector('span.leading-none'); if (t && t.parentNode) { b = D.createElement('i'); b.className = 'fa-solid fa-star st-badge'; t.parentNode.insertBefore(b, t); } }
+      else if (!on && b) b.remove();
+    });
+  }
+  var raf = 0; function sched() { if (raf) return; raf = requestAnimationFrame(function () { raf = 0; paint(); }); }
+  function act(id) {
+    S.toggle(id);
+    var bar = D.getElementById('chat-actions-' + id), c = D.getElementById('chat-msg-' + id), ex = D.getElementById('chat-extra-' + id);
+    if (bar) bar.classList.add('hidden', 'opacity-0', 'scale-90'); if (ex) ex.classList.add('hidden'); if (c) c.style.zIndex = '';
+    if (W.closeChatMenuHandler) D.removeEventListener('pointerdown', W.closeChatMenuHandler);
+  }
+  function inject(id) {
+    var bar = D.getElementById('chat-actions-' + id), ex = D.getElementById('chat-extra-' + id); if (!bar) return; var on = S.has(id);
+    if (ex) {
+      var b = ex.querySelector('.st-xbtn');
+      if (!b) { b = D.createElement('button'); b.type = 'button'; b.className = 'st-xbtn hover:bg-amber-50 rounded-lg flex items-center gap-2.5 px-3 py-2 w-full text-left transition-colors relative z-[9999]'; b.addEventListener('click', function (e) { e.stopPropagation(); act(id); }); var f = ex.querySelector('button'); if (f && f.after) f.after(b); else ex.insertBefore(b, ex.firstChild); }
+      b.innerHTML = on ? '<i class="fa-solid fa-star text-amber-500"></i> Unstar' : '<i class="fa-regular fa-star"></i> Star';
+    }
+    var q = bar.querySelector('.st-pbtn');
+    if (!q) { q = D.createElement('button'); q.type = 'button'; q.className = 'st-pbtn'; q.addEventListener('click', function (e) { e.stopPropagation(); act(id); }); bar.insertBefore(q, bar.querySelector('.w-px') || bar.lastElementChild); }
+    q.classList.toggle('on', on); q.setAttribute('aria-label', on ? 'Unstar message' : 'Star message');
+    q.innerHTML = '<i class="fa-' + (on ? 'solid' : 'regular') + ' fa-star"></i>';
+  }
+  function wrap() {
+    var o = W.showChatMenu; if (typeof o !== 'function') return false; if (o.__st) return true;
+    W.showChatMenu = function (id) { var r = o.apply(this, arguments); try { inject(id); } catch (e) { } return r; }; W.showChatMenu.__st = 1; return true;
+  }
+  var n = 0, iv = setInterval(function () { if (wrap() || ++n > 60) clearInterval(iv); }, 250);
+  // keep the wrapper on top if another script wraps showChatMenu later
+  setInterval(function () { var f = W.showChatMenu; if (typeof f === 'function' && !f.__st) wrap(); }, 2000);
+  var L = D.getElementById('chat-messages'); if (L && W.MutationObserver) new MutationObserver(sched).observe(L, { childList: true, subtree: true });
+  sched();
+})();
+</script>
+
 </body>
 
 </html>
