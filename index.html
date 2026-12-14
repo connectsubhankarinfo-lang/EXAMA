@@ -16,6 +16,7 @@ Rules when editing:
 5. Never put secrets (API keys, bot tokens) in this file.
 Change 2026-12-11 (bf): (1) My Classes tab switcher (My Batches / Feed) is now in capital letters. (2) Telegram My Batches cards show the channel's own photo (functions dpIc / dpFill, cached photo shows at once; a letter on a coloured circle when the channel has no photo) instead of the Telegram logo. (3) Telegram login card: glow (box-shadow) removed. (4) Fitness Monitor > Health: the Sync button is gone; the Health tab now syncs by itself about every minute while it is open (setInterval in script fitness-health) and the "Synced ... ago" text stays fresh. Style tg-fix-2026 at the end of the file.
 Change 2026-12-13 (ef): VERSION 7.0.1. The version text under the loader (class gl-ver) changed from V5.0.1 to V7.0.1. Nothing else in this file changed. The app side (pubspec.yaml version, AppConfig.appVersion, GitHub release tag) must be set to 7.0.1 too: see FLUTTER_CONNECT.md section 0.1.
+Change 2026-12-14 (ef): SOS TILE FIX (website side). window.__sosInfo (next to window.sosSendNow, in the SOS module) returns {rt, key, dev, nm, tg} and window.__exSnap now adds it as key sos. Before, the page never sent key sos, so SosCore.info() was always null and the tile said SOS is not ready.
 Change 2026-12-13 (ee): FITNESS MONITOR WIDGET (website side, 2 small edits in script native-widgets). (1) window.__exSnap also returns fit (this week km / runs / minutes / kcal, weekly goal, streak, today km, 7 day km, last run, and Health Connect numbers from the fh_cache when Health is connected). (2) window.__exOpen('run' | 'health' | 'fitness'): run opens the run tracker and starts it (constant RUN_AUTOSTART), health opens the Run monitor on the Health tab.
 Change 2026-12-13 (ed): BUDGET MANAGER WIDGET + RESEARCH SEARCH WIDGET (website side, 2 small edits in script native-widgets). (1) window.__exSnap also returns td (spent today), tc (top category of the month {c,a}) and rec (4 latest entries {t,a,y,m,c,s}) for the new Budget Manager widget. (2) window.__exOpen('research|<url encoded text>') opens Nova Research and runs window.NovaResearch.open(text); returns false while NovaResearch is not ready yet.
 Change 2026-12-13 (ec): FOCUS WIDGET + NOVA TILE (website side). (1) window.__exSnap now also returns fs (my sessions of today), fpeers (live peers), fname, ftest for the Focus Session home widget; window.__exOpen('focus') opens Focus Sessions (#session-timer). (2) Scripts nova-tile-head (very early, after gl-app-flag) and nova-tile-run (end of body): they do NOTHING except inside the Quick Settings tile's own window (user agent text EXAMA_NOVA_TILE + the NovaTile bridge): see-through page, only the Nova sheet shows, voice input through Android's recogniser (window.webkitSpeechRecognition stand-in), Nova opens by itself and the window closes when the sheet closes. Admin loader: unchanged (script admin-logo already keeps the student PNG). App part: FLUTTER_CONNECT.md section 0.26.
@@ -11394,6 +11395,14 @@ setInterval(() => { attach(); tiles(); }, 1500);
             sosPos();                                                 // warm up GPS + trigger the permission prompt while counting down
         };
         window.sosConfirmCancel = () => { clearInterval(SOS.cd); sosShow("sos-confirm", false); };
+        /* 2026-12-14 (ef): data for the SOS Quick Settings tile (SosCore.java reads snapshot key "sos": rt = Firebase refresh token, key = web api key, dev = device id, nm = my name, tg = mobiles of the other students) */
+        window.__sosInfo = function () {
+            try {
+                const s = session(); if (!s || !s.u || !s.u.refreshToken) return null;
+                const me = (window.studentsDB || []).find(x => String(x.mobile) === s.m) || {};
+                return { rt: s.u.refreshToken, key: getAuth().app.options.apiKey, dev: getDevice(), nm: me.name || s.m, tg: students().map(x => x.m).filter(m => m !== s.m) };
+            } catch (e) { return null; }
+        };
         window.sosSendNow = async function () {
             clearInterval(SOS.cd); sosShow("sos-confirm", false);
             const s = session(); if (!s) return toast("SOS", "Please log in again.", "error");
@@ -56336,6 +56345,7 @@ D.addEventListener('visibilitychange',function(){if(!D.hidden)wake()});
       r.fname=((window.studentsDB||[]).find(function(s){return String(s.mobile)===me})||{}).name||'';r.ftest=!!window.isGlobalTestMode;
       r.fs=SD.filter(function(s){return String(s.mobile)===me&&(s.dateStr===FT||(s.dateStr===FY&&s.sessionType==='Evening Session'&&lv(s)))}).slice(0,6).map(function(s){return{id:s.id,t:s.sessionType,s:s.status,a:+s.totalStudyMs||0,b:+s.totalBreakMs||0,l:+s.lastToggleTime||0,d:s.dateStr}});
       r.fpeers=SD.filter(function(s){return s.dateStr===FT&&(s.status==='STUDYING'||s.status==='BREAK')&&String(s.mobile)!==me}).slice(0,6).map(function(s){return{n:s.name||'',s:s.status,a:+s.totalStudyMs||0,l:+s.lastToggleTime||0}})}catch(e){}
+    try{var si=window.__sosInfo&&window.__sosInfo();if(si)r.sos=si}catch(e){}
     /* 2026-12-13 (ee): Fitness Monitor widget (My Run + My Health). fit = {k km this week, n runs, m minutes, c kcal, g weekly goal km (0 = none), s streak days, td km today, w 7 values km Mon..Sun, lr last run {k,m,d}, h health or absent {st steps today, ac active kcal, ex exercise min, sl sleep min, hr avg bpm, ag minutes since sync}} */
     try{var me2=String(who()),FL=(window.fitnessDB||[]).filter(function(l){return String(l.mobile)===me2&&!l.isAbsent}).sort(function(a,b){return(b.timestamp||0)-(a.timestamp||0)}),
       WR=window.getWeeklyRange?window.getWeeklyRange():null,mon=WR?WR.mondayMs:0,sun=WR?WR.sundayMs:0,TD=window.formatDateDDMMYYYY?window.formatDateDDMMYYYY():'',
