@@ -14,6 +14,7 @@ Rules when editing:
 3. The app is detected by the user agent text EXAMA_APP (script gl-app-flag and the splash signal __arMark / __arCheck). Keep both scripts. The quiet boot cover (gl-silent-boot) was REMOVED: the real website loader shows at app start.
 4. A NEW native function (something the browser cannot do) needs an app update too: use FLUTTER_CONNECT.md (recipes). Publish the app first, this website after.
 5. Never put secrets (API keys, bot tokens) in this file.
+Change 2026-12-15 (eh): ALL IN ONE WIDGET UPGRADE (website side, no screen of the site changes). window.__aio (used by script aio-widget-snap, key aio of window.__exSnap) now also returns: at (time), hero {rank, of, coins, streak}, td {sm studied ms today, sg goal ms, rk run km today, rg run goal km per day (0 = none), un unread, al next alarm {t,d}}, quote, alarms [{t,n,r,on}] (read from budgetRoomCtx.alarms, the admin sets them), streaks {study, run, ch, wd, wt, sy} (study / run use the wallet streak rule, ch = challenge days won in a row, wd / wt = weekly tasks done / total, sy = syllabus % done or -1), boards rows now have me, boards have n (students) and mr (my rank), feed items have mine, km, tm (minutes), ts, pace, shape (route points, thinned) and lc (newest comment {n,t}). window.__aioFeed also returns lc. Old keys (today, feed, dps, name, sub, dp, exams, boards) are unchanged. Change (ei) adds week {s minutes per day Mon..Sun, m 1 = a 4 h day}, tasks (3 pending weekly tasks {s,t,d}), tn (pending count) and notice {t,d,ts}. Exams are still sent but the new widget does not show them. window.__exOpen('wallet') opens the Wallet (coin chip of the widget).
 Change 2026-12-14 (eg): LET'S ASK IT + DISCUSS STAR. (1) Let's Ask It: Feed / My doubts now use the Exams folder tabs (liquid .ft-plate, #db-tabs[data-t]; paint() only toggles .on); doubt cards redone (function card: subject / chapter chips, answer avatar stack, solved tint, pill Answer button). (2) Discuss: Star / Unstar in the long-press menu (pill star next to the dots + row in the dots menu), star badge in the bubble, stars saved on the device per student (localStorage exama_stars_<mobile>, window.exStars). (3) Media, links and docs screen: new look, folder tabs, 4th tab Starred (tap = jump to the message). Style dq-ui-2026-eg, script exstars-js-2026-eg at the end of the file.
 Change 2026-12-11 (bf): (1) My Classes tab switcher (My Batches / Feed) is now in capital letters. (2) Telegram My Batches cards show the channel's own photo (functions dpIc / dpFill, cached photo shows at once; a letter on a coloured circle when the channel has no photo) instead of the Telegram logo. (3) Telegram login card: glow (box-shadow) removed. (4) Fitness Monitor > Health: the Sync button is gone; the Health tab now syncs by itself about every minute while it is open (setInterval in script fitness-health) and the "Synced ... ago" text stays fresh. Style tg-fix-2026 at the end of the file.
 Change 2026-12-13 (ef): VERSION 7.0.1. The version text under the loader (class gl-ver) changed from V5.0.1 to V7.0.1. Nothing else in this file changed. The app side (pubspec.yaml version, AppConfig.appVersion, GitHub release tag) must be set to 7.0.1 too: see FLUTTER_CONNECT.md section 0.1.
@@ -26056,6 +26057,14 @@ let gT = 0; const gIv = setInterval(() => { if (++gT > 80) return clearInterval(
             }
 
             // ---- like / comment (saved in Firestore) ----
+            window.__aioFeed = function (id) {
+                try { feedStart(); } catch (e) { }
+                var me = String(feedMe()), of = function (x) { return String(x.logId) === String(id); };
+                var l = (FEED.likes || []).filter(of);
+                var cs = (FEED.comments || []).filter(of), lc = null;
+                cs.forEach(function (x) { if (!lc || (x.timestamp || 0) >= lc.ts) lc = { n: String(x.name || ''), t: String(x.text || '').slice(0, 120), ts: x.timestamp || 0 }; });
+                return { likes: l.length, comments: cs.length, liked: l.some(function (x) { return String(x.mobile) === me; }), lc: lc ? { n: lc.n, t: lc.t } : null };
+            };
             window.mpfLike = async function (id, fromDouble, type) {
                 const me = feedMe(); if (!me || !id) return;
                 const key = rtKey(id + '_' + me), cur = FEED.likes.find(x => x.id === key), t = REACT[type] ? type : 'heart';
@@ -26264,24 +26273,153 @@ function mpDrawTab(tab, body) {
 
             window.__aio = function () {
   var me = window.loggedInMobile; if (!me) return null;
+  me = String(me);
   function dp(m, n) { try { var s = (window.studentsDB || []).find(function (x) { return x.mobile === m; }); var u = (s && s.dpUrl) || window.getStudentAvatar(m, n) || ''; return u ? new URL(u, location.href).href : ''; } catch (e) { return ''; } }
   function day(d) { d = String(d || ''); var p = d.split(d.indexOf('/') > 0 ? '/' : '-'); if (p.length < 3) return NaN; return (p[0].length === 4 ? new Date(p[0], p[1] - 1, p[2]) : new Date(p[2], p[1] - 1, p[0])).getTime(); }
   var t = new Date(); t.setHours(0, 0, 0, 0);
-  var mine = (window.studentsDB || []).find(function (s) { return s.mobile === me; }) || {};
+  var mine = (window.studentsDB || []).find(function (s) { return String(s.mobile) === me; }) || {};
+  /* 2026-12-15 (eh): exams are NOT shown in the new All in One widget, the list is still sent (old widget file / a later switch) */
   var exams = (window.examsDB || []).filter(function (e) { return day(e.date) >= t.getTime(); }).sort(function (a, b) { return day(a.date) - day(b.date); }).slice(0, 8).map(function (e) {
     var n = Math.round((day(e.date) - t.getTime()) / 864e5);
     return { name: e.name, info: e.date + (e.totalMarks ? ' · ' + e.totalMarks + ' marks' : ''), when: n === 0 ? 'TODAY' : n === 1 ? 'TOMORROW' : 'IN ' + n + ' DAYS' };
   });
-  var boards = [];
-  [['SCORE LEADERBOARD', getOverallLeaderboard, 'avg', '% average'], ['STUDY LEADERBOARD', getStudyLeaderboard, 'totalHours', ' hours'], ['FITNESS LEADERBOARD', getFitnessLeaderboard, 'totalDist', ' km'], ['TARGET LEADERBOARD', getTargetLeaderboard, 'totalPerc', '% done']].forEach(function (b) {
+  var boards = [], rank = 0, of = 0;
+  [['SCORE LEADERBOARD', getOverallLeaderboard, 'avg', '% average'], ['STUDY LEADERBOARD', getStudyLeaderboard, 'totalHours', ' hours'], ['FITNESS LEADERBOARD', getFitnessLeaderboard, 'totalDist', ' km'], ['TARGET LEADERBOARD', getTargetLeaderboard, 'totalPerc', '% done']].forEach(function (b, bi) {
     try {
       var l = b[1]().slice(); if (b[2] !== 'avg') l.sort(function (x, y) { return y[b[2]] - x[b[2]]; });
-      var rows = l.map(function (s, i) { return { s: s, rank: i + 1 }; }).filter(function (r) { return r.rank <= 10 || r.s.mobile === me; }).map(function (r) { return { rank: r.rank, name: r.s.name, val: r.s[b[2]] + b[3], dp: dp(r.s.mobile, r.s.name) }; });
-      boards.push({ title: b[0], rows: rows });
+      var mr = 0;
+      var rows = l.map(function (s, i) { return { s: s, rank: i + 1 }; }).filter(function (r) { if (String(r.s.mobile) === me) mr = r.rank; return r.rank <= 10 || String(r.s.mobile) === me; }).map(function (r) {
+        var v = r.s[b[2]]; if (typeof v === 'number') v = Math.round(v * 10) / 10;
+        return { rank: r.rank, name: r.s.name, val: v + b[3], dp: dp(r.s.mobile, r.s.name), me: String(r.s.mobile) === me };
+      });
+      if (bi === 0) { rank = mr; of = l.length; }
+      boards.push({ title: b[0], rows: rows, n: l.length, mr: mr });
     } catch (e) {}
   });
   var dps = {}; (window.studentsDB || []).forEach(function (s) { if (s.name && /^https?:/.test(s.dpUrl || '')) dps[s.name] = s.dpUrl; });
-  return { dps: dps, name: mine.name || 'Student', sub: exams.length + ' upcoming exams', dp: dp(me, mine.name), exams: exams, boards: boards };
+  var today = [], feed = [];
+  var td = window.formatDateDDMMYYYY();
+  var runs = (window.fitnessDB || []).filter(function (l) { return !l.isAbsent; });
+  var km = function (l) { return Number(l.distance || l.km) || 0; };
+  var pad2 = function (n) { return (n < 10 ? '0' : '') + n; };
+  /* ---- the old "today" cards (kept so an older widget file still works) ---- */
+  try {
+    var ss = (window.sessionsDB || []).filter(function (s) { return String(s.mobile) === me && s.dateStr === td; });
+    var ms = 0, st = '';
+    ss.forEach(function (s) { ms += Number(s.totalStudyMs) || 0; if (s.status === 'STUDYING') { ms += Math.max(0, Date.now() - (s.lastToggleTime || Date.now())); st = 'Studying now'; } else if (s.status === 'BREAK') st = 'On break'; });
+    var m = Math.floor(ms / 60000);
+    today.push({ t: 'STUDIED TODAY', a: Math.floor(m / 60) + 'h ' + (m % 60) + 'm', b: st || 'Tap to open the timer', go: 'session-timer' });
+    var mykm = runs.filter(function (l) { return String(l.mobile) === me && (l.dateStr || l.date) === td; }).reduce(function (n, l) { return n + km(l); }, 0);
+    today.push({ t: 'RUN TODAY', a: mykm.toFixed(2) + ' km', b: 'Tap to open Run monitor', go: 'fitness' });
+    var un = (window.chatDB || []).filter(function (c) { return c.mobile !== me && !(c.readBy && c.readBy.includes(me)); }).length;
+    today.push({ t: 'MESSAGES', a: un + ' unread', b: 'Tap to open chat', go: 'chat' });
+    var q = ['Small steps every day add up.', 'Start before you feel ready.', 'One more page, one more step.', 'Consistency beats intensity.', 'Your future self is watching.', 'Revise today, relax tomorrow.', 'Finish what you started.'];
+    var qt = q[new Date().getDay()];
+    try { if (window.pickDailyQuote) qt = window.pickDailyQuote(qt) || qt; } catch (e) {}
+    today.push({ t: 'MOTIVATION', a: qt, b: '', go: 'motivation' });
+    runs.slice().sort(function (a, b) { return (b.timestamp || 0) - (a.timestamp || 0); }).filter(function (l) { return km(l) > 0; }).slice(0, 10).forEach(function (l) {
+      var s = (window.studentsDB || []).find(function (x) { return x.mobile === l.mobile; }) || {};
+      var fx = window.__aioFeed ? window.__aioFeed(l.id) : {};
+      var tmin = parseFloat(l.time) || 0;
+      var sh = Array.isArray(l.route) && l.route.length > 7 ? l.route : (Array.isArray(l.shape) ? l.shape : null);
+      if (sh && sh.length > 300) { var step = Math.ceil(sh.length / 2 / 140), o = []; for (var i = 0; i + 1 < sh.length; i += 2) { var sep = (+sh[i] < 0 && +sh[i + 1] < 0); if (sep || (i / 2) % step === 0) o.push(+(+sh[i]).toFixed(1), +(+sh[i + 1]).toFixed(1)); } sh = o; }
+      else if (sh) sh = sh.map(function (v) { return +(+v).toFixed(1); });
+      feed.push({ id: String(l.id), me: String(me), myName: mine.name || 'Student', likes: fx.likes || 0, comments: fx.comments || 0, liked: !!fx.liked, lc: fx.lc || null, likeCol: window.getCollectionName('run_likes'), comCol: window.getCollectionName('run_comments'), photo: l.photoUrl || '', name: s.name || l.name || 'Runner', val: km(l).toFixed(2) + ' km · ' + (l.dateStr || l.date || ''), dp: dp(l.mobile, s.name), mine: String(l.mobile) === me, km: Math.round(km(l) * 100) / 100, tm: tmin, ts: Number(l.timestamp) || 0, pace: l.pace && l.pace !== 'ABSENT' ? String(l.pace) : '', shape: sh });
+    });
+  } catch (e) {}
+  /* ---- 2026-12-15 (eh): numbers for the new widget: hero, today tiles, alarms, streaks, goals ---- */
+  var hero = { rank: rank, of: of, coins: Math.round(Number(window.__wltBalance) || 0), streak: 0 };
+  var tdv = { sm: 0, sg: 14400000, rk: 0, rg: 0, un: 0, al: null };
+  var alarms = [], streaks = { study: 0, run: 0, ch: 0, wd: 0, wt: 0, sy: -1 }, quote = '';
+  try { tdv.un = (window.chatDB || []).filter(function (c) { return c.mobile !== me && !(c.readBy && c.readBy.includes(me)); }).length; } catch (e) {}
+  try {
+    (window.sessionsDB || []).forEach(function (s) { if (String(s.mobile) === me && s.dateStr === td) { tdv.sm += (Number(s.totalStudyMs) || 0) + (s.status === 'STUDYING' ? Math.max(0, Date.now() - (s.lastToggleTime || Date.now())) : 0); } });
+    tdv.rg = (parseFloat(mine.targetFitnessKm) || 0) / 7; tdv.rg = Math.round(tdv.rg * 100) / 100;
+    tdv.rk = Math.round(runs.filter(function (l) { return String(l.mobile) === me && (l.dateStr || l.date) === td; }).reduce(function (n, l) { return n + km(l); }, 0) * 100) / 100;
+  } catch (e) {}
+  try { quote = (today.filter(function (x) { return x.t === 'MOTIVATION'; })[0] || {}).a || ''; } catch (e) {}
+  try {
+    var fm = function (tm) { var p = String(tm || '').split(':'), h = +p[0] || 0, mi = +p[1] || 0; return (h % 12 || 12) + ':' + pad2(mi) + ' ' + (h < 12 ? 'AM' : 'PM'); };
+    var al = ((window.budgetRoomCtx || {}).alarms || []).slice().sort(function (a, b) { return String(a.time).localeCompare(String(b.time)); });
+    var now = Date.now(), best = null;
+    al.forEach(function (a) {
+      var tp = String(a.time || '').split(':'), h = +tp[0] || 0, mi = +tp[1] || 0, when = null;
+      if (a.repeat === 'daily') { var d0 = new Date(); d0.setHours(h, mi, 0, 0); if (d0.getTime() <= now) d0.setDate(d0.getDate() + 1); when = d0.getTime(); }
+      else if (a.date) { var dd = day(a.date); if (!isNaN(dd)) { var d1 = new Date(dd); d1.setHours(h, mi, 0, 0); if (d1.getTime() > now) when = d1.getTime(); } }
+      if (a.enabled && when && (!best || when < best.w)) best = { w: when, t: fm(a.time) };
+      alarms.push({ t: fm(a.time), n: String(a.title || 'Alarm').slice(0, 40), r: a.repeat === 'daily' ? 'Every day' : String(a.date || ''), on: !!a.enabled });
+    });
+    alarms = alarms.slice(0, 4);
+    if (best) { var dn = new Date(best.w); dn.setHours(0, 0, 0, 0); var nd = Math.round((dn.getTime() - t.getTime()) / 864e5); tdv.al = { t: best.t, d: nd <= 0 ? 'Today' : nd === 1 ? 'Tomorrow' : dn.toDateString().slice(0, 10) }; }
+  } catch (e) {}
+  try {
+    /* same rule as the wallet streak: a study day = one session of about 4 h, a run day = the daily share of the weekly km goal; Sundays and immunity days do not break it */
+    var sm = {}, kmd = {}, goal = (parseFloat(mine.targetFitnessKm) || 0) / 7;
+    (window.sessionsDB || []).forEach(function (x) { if (String(x.mobile) !== me) return; var v = (Number(x.totalStudyMs) || 0) + (x.status === 'STUDYING' ? Math.max(0, Date.now() - (x.lastToggleTime || Date.now())) : 0); if (v > (sm[x.dateStr] || 0)) sm[x.dateStr] = v; });
+    (window.fitnessDB || []).forEach(function (l) { if (String(l.mobile) !== me || l.isAbsent) return; kmd[l.date] = (kmd[l.date] || 0) + (parseFloat(l.distance) || 0); });
+    ['study', 'run'].forEach(function (k) {
+      if (k === 'run' && goal <= 0) { /* no goal set: any run counts */ goal = 0.001; }
+      var n = 0;
+      for (var i = 0; i < 400; i++) {
+        var d = new Date(t.getFullYear(), t.getMonth(), t.getDate() - i), ds = window.formatDateDDMMYYYY(d);
+        var ok = k === 'study' ? (sm[ds] || 0) >= 14400000 - 60000 : (kmd[ds] || 0) >= goal - 0.001;
+        if (ok) { n++; continue; }
+        if (i === 0) continue;
+        if (d.getDay() === 0) continue;
+        try { if (k === 'study' ? (window.__immDay && window.__immDay('session', ds)) : (window.__immHas && window.__immHas('run', ds))) continue; } catch (e) {}
+        break;
+      }
+      streaks[k] = n;
+    });
+    hero.streak = streaks.study;
+  } catch (e) {}
+  try {
+    /* challenge streak: days in a row on which every challenge that was checked in was fully done (today may still be open) */
+    var chs = (mine.personalChallenges || []).filter(function (c) { return c && c.log; });
+    var cd = function (dt) { return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()); }, cn = 0;
+    for (var j = 0; j < 400; j++) {
+      var dj = new Date(t.getFullYear(), t.getMonth(), t.getDate() - j), kj = cd(dj);
+      var logged = chs.filter(function (c) { return c.log[kj] != null; });
+      var won = logged.length > 0 && logged.every(function (c) { return (c.log[kj] >> 10) === 1; });
+      if (won) { cn++; continue; }
+      if (j === 0) continue;
+      break;
+    }
+    streaks.ch = cn;
+  } catch (e) {}
+  try {
+    var wk = window.getTargetWeekInfo ? window.getTargetWeekInfo(0).weekKey : '';
+    var wTasks = (window.weeklyTasksDB || []).filter(function (x) { return x.weekKey === wk && (!x.assignedTo || x.assignedTo.includes('All') || x.assignedTo.includes(me)); });
+    streaks.wt = wTasks.length;
+    streaks.wd = wTasks.filter(function (x) { return (window.studentTasksDB || []).some(function (st) { return st.taskId === x.id && String(st.mobile) === me && st.completed; }); }).length;
+  } catch (e) {}
+  try {
+    var tops = (window.syllabusTopicsDB || []).filter(function (x) { return !x.assignedTo || x.assignedTo.includes('All') || x.assignedTo.includes(me); });
+    var prog = (window.studentSyllabusProgressDB || []).filter(function (p) { return String(p.mobile) === me; });
+    var dn2 = tops.filter(function (x) { return prog.some(function (p) { return p.topicId === x.id && p.classDone; }); }).length;
+    streaks.sy = tops.length ? Math.round(dn2 / tops.length * 100) : -1;
+  } catch (e) {}
+  /* ---- 2026-12-15 (ei): more sections: this week chart, pending tasks, latest notice ---- */
+  var week = { s: [0, 0, 0, 0, 0, 0, 0], m: [0, 0, 0, 0, 0, 0, 0] }, tasks = [], tn = 0, notice = null;
+  try {
+    var WR = window.getWeeklyRange ? window.getWeeklyRange() : null, mon0 = WR ? WR.mondayMs : 0;
+    if (mon0) for (var wi = 0; wi < 7; wi++) {
+      var wds = window.formatDateDDMMYYYY(new Date(mon0 + wi * 864e5)), tot = 0, mx = 0;
+      (window.sessionsDB || []).forEach(function (x) { if (String(x.mobile) !== me || x.dateStr !== wds) return; var v = (Number(x.totalStudyMs) || 0) + (x.status === 'STUDYING' ? Math.max(0, Date.now() - (x.lastToggleTime || Date.now())) : 0); tot += v; if (v > mx) mx = v; });
+      week.s[wi] = Math.round(tot / 60000); week.m[wi] = mx >= 14400000 - 60000 ? 1 : 0;
+    }
+  } catch (e) {}
+  try {
+    var wk2 = window.getTargetWeekInfo ? window.getTargetWeekInfo(0).weekKey : '';
+    var pend = (window.weeklyTasksDB || []).filter(function (x) { return x.weekKey === wk2 && (!x.assignedTo || x.assignedTo.includes('All') || x.assignedTo.includes(me)); }).filter(function (x) { return !(window.studentTasksDB || []).some(function (st) { return st.taskId === x.id && String(st.mobile) === me && st.completed; }); });
+    tn = pend.length;
+    tasks = pend.slice(0, 3).map(function (x) { return { s: String(x.subject || '').slice(0, 30), t: String(x.topic || '').slice(0, 40), d: String(x.taskDesc || '').slice(0, 70) }; });
+  } catch (e) {}
+  try {
+    var nl = (window.noticesDB || []).filter(function (n) { return !n.assignedTo || n.assignedTo.includes('All') || n.assignedTo.includes(me); }).sort(function (a, b) { return (b.timestamp || 0) - (a.timestamp || 0); })[0];
+    if (nl) notice = { t: String(nl.title || '').replace(/^New Exam:\s*/i, '').slice(0, 80), d: String(nl.date || ''), ts: nl.timestamp || 0 };
+  } catch (e) {}
+  return { at: Date.now(), today: today, feed: feed, dps: dps, name: mine.name || 'Student', sub: exams.length + ' upcoming exams', dp: dp(me, mine.name), exams: exams, boards: boards, hero: hero, td: tdv, quote: quote, alarms: alarms, streaks: streaks, week: week, tasks: tasks, tn: tn, notice: notice };
 };
 
             window.renderLeaderboard = function () {
@@ -56408,6 +56546,9 @@ D.addEventListener('visibilitychange',function(){if(!D.hidden)wake()});
   window.__exOpen=function(w){
     if(!who())return false;
     if(w==='focus'){location.hash='session-timer';return true}
+    /* 2026-12-15 (eh): All in One widget, coin chip opens the Wallet */
+    if(w==='wallet'){if(window.openWallet){window.openWallet();return true}return false}
+    if(String(w).indexOf('go|')===0){location.hash=String(w).slice(3);return true}
     /* 2026-12-13 (ee): Fitness Monitor widget. 'run' = open the run tracker and start the countdown (set RUN_AUTOSTART=false to only open it), 'health' = Run monitor on the Health tab, 'fitness' = Run monitor */
     if(w==='run'||w==='health'||w==='fitness'){
       var RUN_AUTOSTART=true;
