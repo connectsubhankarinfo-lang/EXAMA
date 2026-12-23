@@ -11731,109 +11731,66 @@ setInterval(() => { attach(); tiles(); }, 1500);
                 return colors[index];
             };
 
-            // 📱 WhatsApp-Style Long-Press & Slide-to-Reply Engine
-            let chatPressTimer = null;
-            let swipeStartX = 0;
-            let swipeCurrentX = 0;
-            let activeSwipeMsgId = null;
-            let isSwiping = false;
-
-            window.handleBubbleTouchStart = function (e, msgId) {
-                if (e.target && e.target.closest && e.target.closest('a[href]')) { clearTimeout(chatPressTimer); chatPressTimer = null; activeSwipeMsgId = null; return; }
-                swipeStartX = e.touches ? e.touches[0].clientX : e.clientX;
-                activeSwipeMsgId = msgId;
-                isSwiping = false;
-
-                const bubbleRow = document.getElementById(`bubble-inner-${msgId}`);
-                if (bubbleRow) bubbleRow.style.transition = 'none'; // Disable transition for instant drag
-
-                // Start Long-Press timer (500ms for faster native feel)
-                if (chatPressTimer) clearTimeout(chatPressTimer);
-                chatPressTimer = setTimeout(() => {
-                    if (!isSwiping) {
-                        window.showChatMenu(msgId);
-                        if (navigator.vibrate) navigator.vibrate(40);
-                        activeSwipeMsgId = null; // Cancel swipe
+            // DISCUS GESTURES (change er): up/down = reading only. Hold still = reactions. Clear slide right = reply.
+            (function () {
+                let G = null, timer = 0, lastTouch = 0, lastScroll = 0, noClick = 0;
+                const $ = (i) => document.getElementById(i), inList = (t) => t && t.closest && t.closest('#chat-messages [id^="bubble-inner-"]');
+                function paint(id, x) {
+                    const r = $('bubble-inner-' + id), ic = $('reply-icon-bg-' + id);
+                    if (r) r.style.transform = x ? `translate3d(${x}px,0,0)` : '';
+                    if (ic) { const k = Math.min(1, x / 56); ic.style.opacity = k; ic.style.transform = `scale(${k})`; ic.classList.toggle('ready', k === 1); }
+                }
+                function settle(id) { const r = $('bubble-inner-' + id); if (r) r.style.transition = 'transform .22s cubic-bezier(.22,1,.36,1)'; paint(id, 0); }
+                function cancel() { clearTimeout(timer); if (G && G.mode === 'swipe') settle(G.id); G = null; }
+                function hold() { if (!G || G.mode) return; G.mode = 'held'; window.showChatMenu(G.id); if (navigator.vibrate) navigator.vibrate(30); }
+                function start(e, id) {
+                    cancel();
+                    if (e.touches) lastTouch = Date.now(); else if (e.button !== 0 || Date.now() - lastTouch < 800) return;
+                    if (e.touches && e.touches.length > 1) return;
+                    if (e.target.closest('a[href],button,input,.pl-opt,[onclick*="seekAudioProgress"],[id^="chat-actions-"]')) return;
+                    const p = e.touches ? e.touches[0] : e;
+                    G = { id, x: p.clientX, y: p.clientY, mode: '', armed: false };
+                    if (Date.now() - lastScroll > 120) timer = setTimeout(hold, 450);   // a tap that only stops a fling never opens reactions
+                }
+                window.handleBubbleTouchStart = window.handleBubbleMouseDown = start;
+                window.handleBubbleTouchMove = function (e, id) {
+                    if (!G || G.id !== id) return;
+                    if (e.touches.length > 1) return cancel();
+                    const dx = e.touches[0].clientX - G.x, dy = e.touches[0].clientY - G.y;
+                    if (!G.mode) {
+                        if (Math.hypot(dx, dy) > 8) clearTimeout(timer);
+                        if ((Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx) * 0.6) || dx < -16) G.mode = 'scroll';
+                        else if (dx > 16 && dx > Math.abs(dy) * 2 && G.x > 24) { G.mode = 'swipe'; const r = $('bubble-inner-' + id); if (r) r.style.transition = 'none'; }
                     }
-                }, 500);
-            };
-
-            window.handleBubbleTouchMove = function (e, msgId) {
-                if (activeSwipeMsgId !== msgId) return;
-                swipeCurrentX = e.touches ? e.touches[0].clientX : e.clientX;
-                const diff = swipeCurrentX - swipeStartX;
-
-                // Detect intentional swipe vs accidental tap
-                if (Math.abs(diff) > 10) {
-                    isSwiping = true;
-                    if (chatPressTimer) {
-                        clearTimeout(chatPressTimer);
-                        chatPressTimer = null;
-                    }
-                }
-
-                // Smoothly slide the message bubble to the RIGHT with friction (Max 100px)
-                if (isSwiping && diff > 0 && diff < 100) {
-                    const bubbleRow = document.getElementById(`bubble-inner-${msgId}`);
-                    const replyIcon = document.getElementById(`reply-icon-bg-${msgId}`);
-
-                    if (bubbleRow) {
-                        const moveX = diff * 0.6; // 0.6 adds rubber-band friction
-                        bubbleRow.style.transform = `translateX(${moveX}px)`;
-
-                        // Reveal reply icon smoothly behind the bubble
-                        if (replyIcon) {
-                            replyIcon.style.opacity = Math.min(1, moveX / 40);
-                            replyIcon.style.transform = `scale(${Math.min(1, moveX / 40)})`;
-                        }
-                    }
-                }
-            };
-
-            window.handleBubbleTouchEnd = function (e, msgId, name, text) {
-                if (chatPressTimer) {
-                    clearTimeout(chatPressTimer);
-                    chatPressTimer = null;
-                }
-
-                if (activeSwipeMsgId !== msgId) return;
-                const diff = swipeCurrentX - swipeStartX;
-
-                const bubbleRow = document.getElementById(`bubble-inner-${msgId}`);
-                const replyIcon = document.getElementById(`reply-icon-bg-${msgId}`);
-
-                // Snap back animation
-                if (bubbleRow) {
-                    bubbleRow.style.transition = 'transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
-                    bubbleRow.style.transform = 'translateX(0px)';
-                }
-
-                // Hide reply icon
-                if (replyIcon) {
-                    replyIcon.style.transition = 'opacity 0.3s, transform 0.3s';
-                    replyIcon.style.opacity = '0';
-                    replyIcon.style.transform = 'scale(0)';
-                }
-
-                // Trigger Reply if swiped far enough past the threshold (60px)
-                if (isSwiping && diff > 60) {
-                    window.replyToMessage(msgId, name, text);
-                    if (navigator.vibrate) navigator.vibrate(50); // Haptic pop!
-                }
-
-                activeSwipeMsgId = null;
-                isSwiping = false;
-                swipeCurrentX = 0;
-                swipeStartX = 0;
-            };
-
-            // Map Desktop Mouse Events to the Touch Engine
-            window.handleBubbleMouseDown = window.handleBubbleTouchStart;
-            window.handleBubbleMouseUp = function (e, msgId, name, text) {
-                if (isSwiping) window.handleBubbleTouchEnd(e, msgId, name, text);
-                else if (chatPressTimer) { clearTimeout(chatPressTimer); chatPressTimer = null; }
-            };
-            window.handleBubbleMouseLeave = window.handleBubbleMouseUp;
+                    if (G.mode !== 'swipe') return;
+                    if (e.cancelable) e.preventDefault();
+                    const raw = Math.max(0, dx - 16), x = Math.min(80, raw < 56 ? raw : 56 + (raw - 56) * 0.25), armed = x >= 56;
+                    if (armed && !G.armed && navigator.vibrate) navigator.vibrate(12);
+                    G.armed = armed; paint(id, x);
+                };
+                window.handleBubbleTouchEnd = window.handleBubbleMouseUp = function (e, id, name, text) {
+                    clearTimeout(timer);
+                    const g = G; G = null;
+                    if (!g || g.id !== id || !g.mode || g.mode === 'scroll') return;
+                    if (e.cancelable) e.preventDefault();   // no click on the photo / file under the finger
+                    noClick = Date.now() + 350;
+                    if (g.mode === 'swipe') { settle(id); if (g.armed) window.replyToMessage(id, name, text); }
+                };
+                window.handleBubbleTouchCancel = window.handleBubbleMouseLeave = cancel;
+                document.addEventListener('scroll', (e) => { if (e.target.id !== 'chat-messages') return; lastScroll = Date.now(); clearTimeout(timer); if (G && !G.mode) G.mode = 'scroll'; }, { capture: true, passive: true });
+                document.addEventListener('contextmenu', (e) => { const b = inList(e.target); if (!b || e.target.closest('a[href]')) return; e.preventDefault(); if (G) { clearTimeout(timer); hold(); } else window.showChatMenu(b.id.slice(13)); });
+                document.addEventListener('click', (e) => { if (Date.now() < noClick && inList(e.target) && !e.target.closest('[id^="chat-actions-"]')) { e.preventDefault(); e.stopPropagation(); } }, true);
+                // phone Back: close photo, then media screen
+                window.addEventListener('exama-back', (e) => {
+                    const v = $('fullscreen-image-modal'), p = $('chat-media-panel'), pdf = $('custom-pdf-viewer-modal');
+                    if (v && !v.classList.contains('hidden-view')) window.closeFullScreenImage();
+                    else if (pdf && !pdf.classList.contains('hidden-view')) return;
+                    else if (p && !p.classList.contains('hidden') && p.getClientRects().length) window.closeChatMediaPanel();
+                    else return;
+                    e.preventDefault(); e.stopImmediatePropagation();
+                }, true);
+                window.addEventListener('hashchange', () => { if (location.hash === '#chat') setTimeout(() => { const l = $('chat-messages'); if (l) l.scrollTop = l.scrollHeight; }, 60); });
+            })();
             // ==========================================
             // 🚀 UNIFIED GOOGLE DRIVE UPLOADER
             // ==========================================
@@ -12088,6 +12045,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
                     const p = $('chat-media-panel'); if (!p) return;
                     collect(); render(); p.classList.remove('hidden');
                     const b = $('cmp-body'); if (b) b.scrollTop = 0;
+                    (async () => { for (let i = 0; i < 3 && !p.classList.contains('hidden') && window.chatHasMoreHistory && window.loadOlderChatMessages; i++) { await window.loadOlderChatMessages(); collect(); render(); } })();
                 };
                 window.chatMediaRefresh = function () { collect(); render(); };
                 window.closeChatMediaPanel = function () { const p = $('chat-media-panel'); if (p) p.classList.add('hidden'); };
@@ -13800,7 +13758,6 @@ setInterval(() => { attach(); tiles(); }, 1500);
                     if (window.olderChatDB) window.olderChatDB = window.olderChatDB.filter(c => c.id !== id);
 
                     // 5. Force the chat UI to refresh
-                    window.forceFullChatRender = true;
                     renderChat();
                     window.showToast("Deleted", "Message removed successfully.", "success");
 
@@ -13815,7 +13772,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
                 document.querySelectorAll('[id^="chat-actions-"]').forEach(el => el.classList.add('hidden', 'opacity-0', 'scale-90'));
                 document.querySelectorAll('[id^="chat-msg-"]').forEach(el => el.style.zIndex = '');
                 const mobile = window.loggedInMobile || 'guest';
-                const msg = window.chatDB.find(m => m.id === msgId);
+                const msg = [...window.chatDB, ...(window.olderChatDB || [])].find(m => m.id === msgId);
                 if (!msg) return;
 
                 if (!msg.reactions) msg.reactions = [];
@@ -13851,7 +13808,6 @@ setInterval(() => { attach(); tiles(); }, 1500);
                     }
                 } catch (e) { console.warn('Reaction push failed:', e); }
 
-                window.forceFullChatRender = true;
                 renderChat();
             };
 
@@ -13867,7 +13823,6 @@ setInterval(() => { attach(); tiles(); }, 1500);
                 } else {
                     try { localStorage.setItem('chatDB', JSON.stringify(window.chatDB)); } catch (e) { }
                 }
-                window.forceFullChatRender = true;
                 renderChat();
                 const validReaders = (msg.readBy || []).filter(m => m !== msg.mobile && window.studentsDB.some(s => s.mobile === m));
                 if (msg.reactions.length) { window.switchChatInfoTab('reactions'); return; }
@@ -14422,16 +14377,14 @@ setInterval(() => { attach(); tiles(); }, 1500);
 
                         // Preserve the scroll position so the screen doesn't jump wildly
                         const list = document.getElementById('chat-messages');
-                        const prevScrollHeight = list.scrollHeight;
+                        const prevScrollHeight = list.scrollHeight, prevTop = list.scrollTop;
 
                         // Tell the render engine to clear the HTML and safely rebuild it with the old messages
                         window.forceFullChatRender = true;
                         renderChat();
 
                         // Restore scroll position back to where the user clicked the button
-                        setTimeout(() => {
-                            list.scrollTop = list.scrollHeight - prevScrollHeight;
-                        }, 10);
+                        list.scrollTop = prevTop + list.scrollHeight - prevScrollHeight;
                     } else {
                         renderChat();
                     }
@@ -14454,7 +14407,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
                 // scroll state BEFORE anything is appended (so a tall new bubble cannot fake "the reader scrolled up")
                 const wasEmpty = !list.querySelector('[id^="chat-msg-"]');
                 const gapBefore = list.scrollHeight - list.scrollTop - list.clientHeight;
-                const reading = !wasEmpty && list.clientHeight > 0 && gapBefore > 400 && (Date.now() - (list.__lr || 0) < 10000);
+                const reading = !wasEmpty && list.clientHeight > 0 && gapBefore > 150, atEnd = !wasEmpty && gapBefore < 60;
                 list.__lr = Date.now();
 
                 // 1. MERGE OLD AND NEW MESSAGES
@@ -14508,7 +14461,17 @@ setInterval(() => { attach(); tiles(); }, 1500);
                         list.appendChild(dateDiv);
                     }
 
+                        let reactionsHtml = '';
+                        if (msg.reactions && msg.reactions.length > 0) {
+                            const reactCounts = {};
+                            msg.reactions.forEach(r => { reactCounts[r.emoji] = (reactCounts[r.emoji] || 0) + 1; });
+                            const emojis = Object.keys(reactCounts).join('');
+                            const totalCount = msg.reactions.length;
+                            reactionsHtml = `<div class="absolute -bottom-3 left-2 bg-white border border-gray-100 shadow-sm rounded-full px-1.5 py-0.5 text-[11px] flex items-center gap-1 z-[9999] hover:scale-110 transition-transform cursor-pointer" onclick="window.showChatInfoModal('${msg.id}', 'reactions')">${emojis} ${totalCount > 1 ? `<span class="text-gray-500 font-bold text-[9px]">${totalCount}</span>` : ''}</div>`;
+                        }
+
                     const msgElementId = `chat-msg-${msg.id}`;
+                    const rxSig = JSON.stringify(msg.reactions || []);
                     let wrapper = document.getElementById(msgElementId);
 
                     let isRead = msg.readBy && msg.readBy.length > 0;
@@ -14544,16 +14507,12 @@ setInterval(() => { attach(); tiles(); }, 1500);
                     if (!wrapper) {
                         shouldScroll = true; if (isMe) newOwn = true;
 
-                        let replyHtml = ''; if (msg.replyTo) { replyHtml = `<div class="bg-black/5 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md sm:rounded-lg mb-1 sm:mb-1.5 text-[9px] sm:text-[11px] border-l-4 border-indigo-500 truncate opacity-90 cursor-pointer break-words"><span class="font-black text-indigo-700">${msg.replyTo.name}</span><br><span class="text-gray-600 font-medium">${msg.replyTo.text || 'Voice/Media'}</span></div>`; }
+                        let replyHtml = ''; if (msg.replyTo) { replyHtml = `<div class="dc-quote" onclick="event.stopPropagation();window.chatMediaJump('${window.escJsAttr(msg.replyTo.id)}')"><b>${window.escHtml(msg.replyTo.name)}</b><span>${window.escHtml(msg.replyTo.text || 'Voice/Media')}</span></div>`; }
 
                         // --- 2. IMAGE ATTACHMENTS ---
                         let imgHtml = '';
                         if (msg.imgUrls && msg.imgUrls.length > 0) {
-                            imgHtml = `<div class="flex flex-wrap gap-1 mt-1 mb-1">`;
-                            msg.imgUrls.forEach(url => {
-                                imgHtml += `<img src="${url}" onclick="window.openFullScreenImage(this.src)" class="w-32 h-auto max-w-full sm:w-48 max-h-48 sm:max-h-60 object-cover rounded-md sm:rounded-lg shadow-sm cursor-pointer hover:opacity-90 transition-opacity">`;
-                            });
-                            imgHtml += `</div>`;
+                            imgHtml = `<div class="dc-imgs${msg.imgUrls.length > 1 ? ' many' : ''}">` + msg.imgUrls.map(url => `<div class="dc-im"><img loading="lazy" decoding="async" alt="Photo" src="${window.escHtml(url)}" onclick="window.openFullScreenImage(this.src)"></div>`).join('') + `</div>`;
                         }
 
                         // --- 3. NEW: DOCUMENT (PDF) ATTACHMENTS ---
@@ -14786,7 +14745,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
                             }
                             formattedText = formattedText.replace(/(^|\s)@([a-zA-Z0-9_.-]+)/g, '$1<span class="text-[#128C7E] font-black cursor-pointer hover:underline">@$2</span>');
                             formattedText = window.linkifyChatText ? window.linkifyChatText(formattedText) : formattedText;
-                            textContent = `<div class="whitespace-pre-wrap break-words font-medium text-[13px] sm:text-[14px] leading-snug inline-block w-full pr-16">${formattedText}</div>`;
+                            textContent = `<div class="dc-txt">${formattedText}<!--m--></div>`;
                         }
 
                         if (msg.linkUrl && window.chatLinkCardHtml) { textContent = (textContent || '') + window.chatLinkCardHtml(msg.linkUrl, msg.linkTitle); }
@@ -14800,11 +14759,11 @@ setInterval(() => { attach(); tiles(); }, 1500);
                         const tailColor = isMe ? 'text-[#d9fdd3]' : 'text-white';
                         // Assign a unique WhatsApp group color based on their mobile number
                         const senderColor = !isMe ? window.getSenderColor(msg.mobile) : '';
-                        const senderNameHtml = !isMe ? `<div class="text-[11px] sm:text-[12.5px] font-black mb-1 flex items-center break-words leading-tight" style="color: ${senderColor};">${window.escHtml(msg.name)} ${adminBadge}</div>` : '';
+                        const senderNameHtml = !isMe ? `<div class="dc-name text-[11px] sm:text-[12.5px] font-black mb-1 flex items-center break-words leading-tight" style="color: ${senderColor};">${window.escHtml(msg.name)} ${adminBadge}</div>` : '';
 
                         // Define WhatsApp-style tails
-                        const leftTail = `<svg viewBox="0 0 8 13" width="8" height="13" class="absolute top-0 -left-[7px] text-white"><path fill="currentColor" d="M5.188 0H0v11.193l6.467-8.625C7.526 1.156 6.958 0 5.188 0z"></path></svg>`;
-                        const rightTail = `<svg viewBox="0 0 8 13" width="8" height="13" class="absolute top-0 -right-[7px] text-[#d9fdd3]"><path fill="currentColor" d="M2.812 0H8v11.193L1.533 2.568C.474 1.156 1.042 0 2.812 0z"></path></svg>`;
+                        const leftTail = `<svg viewBox="0 0 8 13" width="8" height="13" class="dc-tail absolute top-0 -left-[7px] text-white"><path fill="currentColor" d="M5.188 0H0v11.193l6.467-8.625C7.526 1.156 6.958 0 5.188 0z"></path></svg>`;
+                        const rightTail = `<svg viewBox="0 0 8 13" width="8" height="13" class="dc-tail absolute top-0 -right-[7px] text-[#d9fdd3]"><path fill="currentColor" d="M2.812 0H8v11.193L1.533 2.568C.474 1.156 1.042 0 2.812 0z"></path></svg>`;
                         const actionsHtml = `
 <div id="chat-actions-${msg.id}" class="hidden flex items-center gap-1.5 sm:gap-2 bg-white/95 backdrop-blur-md rounded-full px-2 sm:px-3 py-1.5 sm:py-2 shadow-[0_10px_30px_rgba(0,0,0,0.2)] border border-gray-100 text-base sm:text-lg absolute -top-12 sm:-top-14 ${isMe ? 'right-4' : 'left-4'} z-[9999] transition-all duration-200 opacity-0 scale-90 origin-bottom">
     <button onclick="window.sendReaction('${msg.id}', '👍')" class="hover:scale-125 hover:bg-gray-100 rounded-full w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center transition-all">👍</button>
@@ -14830,24 +14789,20 @@ setInterval(() => { attach(); tiles(); }, 1500);
     </div>
 </div>`;
 
-                        let reactionsHtml = '';
-                        if (msg.reactions && msg.reactions.length > 0) {
-                            const reactCounts = {};
-                            msg.reactions.forEach(r => { reactCounts[r.emoji] = (reactCounts[r.emoji] || 0) + 1; });
-                            const emojis = Object.keys(reactCounts).join('');
-                            const totalCount = msg.reactions.length;
-                            reactionsHtml = `<div class="absolute -bottom-3 left-2 bg-white border border-gray-100 shadow-sm rounded-full px-1.5 py-0.5 text-[11px] flex items-center gap-1 z-[9999] hover:scale-110 transition-transform cursor-pointer" onclick="window.showChatInfoModal('${msg.id}', 'reactions')">${emojis} ${totalCount > 1 ? `<span class="text-gray-500 font-bold text-[9px]">${totalCount}</span>` : ''}</div>`;
-                        }
-
+                        const meta = `<span class="dc-meta"><span class="dc-time leading-none">${timeStr}</span><span id="ticks-${msg.id}" class="flex items-center leading-none">${ticksHTML}</span></span>`;
+                        const inline = !!textContent && textContent.includes('<!--m-->') && !msg.linkUrl && !msg.poll;
+                        const onPhoto = imgHtml && !textContent && !docHtml && !audioHtml && !pollBlock;
+                        const bodyHtml = (textContent ? `<div class="relative w-full text-left min-w-0 ${textColor} pt-0.5">${textContent.replace('<!--m-->', () => inline ? meta : '')}</div>` : '') + (inline ? '' : `<div class="dc-foot${onPhoto ? ' on-photo' : ''}">${meta}</div>`);
                         wrapper = document.createElement('div');
                         wrapper.id = msgElementId;
-                        wrapper.className = `flex w-full group ${isMe ? 'justify-end' : 'justify-start'} mb-5 shrink-0 ${reactionsHtml ? 'mb-8' : ''}`;
+                        wrapper.className = `flex w-full group dc-row ${isMe ? 'justify-end' : 'justify-start'} shrink-0`;
+                        wrapper.__rx = rxSig;
 
 
                         wrapper.innerHTML = `
 <div class="flex items-start gap-1.5 sm:gap-2 max-w-[90%] sm:max-w-[85%] relative ${isMe ? 'flex-row-reverse' : ''}">
 
-    ${!isMe ? `<img loading="lazy" decoding="async" src="${msgDp}" onclick="window.showStudentStats('${msg.mobile}')" class="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover shadow-sm shrink-0 border border-gray-200 cursor-pointer z-10" title="${msg.name}">` : ''}
+    ${!isMe ? `<img loading="lazy" decoding="async" src="${msgDp}" onclick="window.showStudentStats('${msg.mobile}')" class="dc-av w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover shadow-sm shrink-0 border border-gray-200 cursor-pointer z-10" title="${window.escHtml(msg.name)}">` : ''}
 
     <!-- RELATIVE WRAPPER TO HOLD THE ICON AND THE SWIPABLE BUBBLE -->
     <div class="relative flex items-center min-w-0 w-full group/bubble">
@@ -14861,6 +14816,7 @@ setInterval(() => { attach(); tiles(); }, 1500);
         <div id="bubble-inner-${msg.id}" class="relative flex items-start group/bubble min-w-0 touch-pan-y w-full"
              ontouchstart="window.handleBubbleTouchStart(event, '${msg.id}')"
              ontouchmove="window.handleBubbleTouchMove(event, '${msg.id}')"
+             ontouchcancel="window.handleBubbleTouchCancel()"
              ontouchend="window.handleBubbleTouchEnd(event, '${msg.id}', '${window.escJsAttr(msg.name)}', '${window.escJsAttr(msg.text || (msg.linkUrl ? '🔗 Link' : msg.poll ? '📊 Poll' : 'Media'))}')"
              onmousedown="window.handleBubbleMouseDown(event, '${msg.id}')"
              onmouseup="window.handleBubbleMouseUp(event, '${msg.id}', '${window.escJsAttr(msg.name)}', '${window.escJsAttr(msg.text || (msg.linkUrl ? '🔗 Link' : msg.poll ? '📊 Poll' : 'Media'))}')"
@@ -14870,8 +14826,8 @@ setInterval(() => { attach(); tiles(); }, 1500);
             ${!isMe ? leftTail : ''}
 
             <!-- Chat Bubble Base -->
-            <div class="${bubbleBg} ${bubbleShape} shadow-[0_1px_1px_rgba(11,20,26,0.15)] p-1.5 sm:p-2 px-2.5 relative cursor-pointer hover:shadow-md transition-shadow min-w-[90px] max-w-full z-10">
-               ${reactionsHtml}
+            <div class="dc-bub ${bubbleBg} ${bubbleShape} shadow-[0_1px_1px_rgba(11,20,26,0.15)] p-1.5 sm:p-2 px-2.5 relative cursor-pointer hover:shadow-md transition-shadow min-w-[90px] max-w-full z-10">
+               <span id="rx-${msg.id}">${reactionsHtml}</span>
                ${senderNameHtml}
 ${replyHtml}
 ${imgHtml}
@@ -14880,17 +14836,7 @@ ${audioHtml}
 ${callLogHtml}
 ${pollBlock}
 
-${textContent ? `
-                <div class="relative w-full text-left min-w-0 ${textColor} pt-0.5 pb-1">
-                    ${textContent.replace('</div>', '<span class="inline-block w-[75px] sm:w-[90px] h-3"></span></div>')}
-                </div>` : `
-                <div class="h-5 sm:h-6 w-full"></div>
-                `}
-
-                <div class="absolute bottom-1 right-2 flex items-center justify-end gap-1 select-none z-20">
-                    <span class="text-[9.5px] font-semibold ${timeColor} leading-none">${timeStr}</span>
-                    <span id="ticks-${msg.id}" class="flex items-center leading-none">${ticksHTML}</span>
-                </div>
+${bodyHtml}
             </div>
 
             <!-- WhatsApp Style Tail -->
@@ -14900,7 +14846,6 @@ ${textContent ? `
         </div>
     </div>
 
-    ${isMe ? `<img loading="lazy" decoding="async" src="${msgDp}" class="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover shadow-sm shrink-0 border border-[#d9fdd3] cursor-pointer z-10">` : ''}
 </div>`;
                         wrapper.__rb = __rbSig;
                         list.appendChild(wrapper);
@@ -14913,7 +14858,12 @@ ${textContent ? `
                             }
                         }
                         if (msg.poll && window.chatPollRefresh) window.chatPollRefresh(msg.id);
+                        if (wrapper.__rx !== rxSig) { const r = document.getElementById(`rx-${msg.id}`); if (r) r.innerHTML = reactionsHtml; wrapper.__rx = rxSig; }
                     }
+                    // same sender within 5 minutes = one group (name and photo shown once)
+                    const pv = fullChat[fullChat.indexOf(msg) - 1];
+                    wrapper.classList.toggle('dc-cont', !!pv && pv.mobile === msg.mobile && pv.type !== 'call_log' && msg.type !== 'call_log' && msg.timestamp - pv.timestamp < 300000 && new Date(pv.timestamp).toDateString() === d.toDateString());
+                    wrapper.classList.toggle('dc-rx', !!reactionsHtml);
                 });
 
                 // 5. CLEANUP DELETED MESSAGES
@@ -14925,6 +14875,9 @@ ${textContent ? `
                         }
                     }
                 });
+
+                list.querySelectorAll('[id^="chat-date-"]').forEach(d => { const n = d.nextElementSibling; if (!n || !n.id.startsWith('chat-msg-')) d.remove(); });
+                if (atEnd && !window.isLoadingOlderChat) list.scrollTop = list.scrollHeight;
 
                 // 6. SCROLL TO BOTTOM IF NEW MESSAGE ARRIVED
                 // (was a fixed 300 ms wait = the "lag" after Send). Now: next frame, smooth glide; instant when the chat was just opened.
@@ -18162,6 +18115,10 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     const msgs = [];
                     snapshot.forEach(child => { msgs.push({ id: child.key, ...child.val() }); });
                     msgs.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+                    if (msgs.length >= 50) {   // keep messages that slide out of the live 50, so the page does not jump while reading
+                        const have = new Set((window.olderChatDB || []).map(m => m.id));
+                        window.chatDB.forEach(m => { if ((m.timestamp || 0) < (msgs[0].timestamp || 0) && !have.has(m.id)) window.olderChatDB.push(m); });
+                    }
                     window.chatDB = msgs;
 
                     // ---- DISCUS MESSAGE TOAST (everyone, except while already inside Discus) ----
@@ -18194,7 +18151,7 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     const newestChatKey = msgs.length ? msgs[msgs.length - 1].id : null;
                     const newestChanged = newestChatKey !== lastChatKey;
                     lastChatKey = newestChatKey;
-                    let pollChanged = false; try { const ps = JSON.stringify(msgs.filter(m => m.poll).map(m => [m.id, m.votes || null])); pollChanged = ps !== lastPollSig; lastPollSig = ps; } catch (e) { }
+                    let pollChanged = false; try { const ps = JSON.stringify(msgs.map(m => [m.id, m.votes || null, m.reactions || null, (m.readBy || []).length])); pollChanged = ps !== lastPollSig; lastPollSig = ps; } catch (e) { }
                     if (firstChat || window.chatDB.length !== oldLen || newestChanged || pollChanged) {
                         firstChat = false;
                         if (!document.getElementById('community-chat-view')?.classList.contains('hidden-view')) {
@@ -58240,6 +58197,24 @@ try{if(localStorage.getItem('exama_lock_'+mob)==='1'){NovaTile.openApp('lock');r
 })();
 </script>
 
+<style id="dc-chat-css">
+#chat-messages>.dc-row{margin:10px 0 0}#chat-messages>.dc-row.dc-cont{margin-top:3px}#chat-messages>.dc-row.dc-rx{margin-bottom:12px}
+.dc-row>div{max-width:min(86%,560px)!important}
+.dc-cont .dc-av{visibility:hidden;height:0}.dc-cont .dc-name,.dc-cont .dc-tail{display:none}.dc-cont .dc-bub{border-radius:12px!important}
+.dc-txt{display:flow-root;white-space:pre-wrap;overflow-wrap:break-word;font-size:14.5px;line-height:1.42;font-weight:500}
+.dc-meta{float:right;display:inline-flex;align-items:center;gap:4px;margin:6px 0 -2px 10px;white-space:nowrap;line-height:1}
+.dc-time{font-size:10px;font-weight:600;color:#667781}
+.dc-foot{display:flow-root}.dc-foot.on-photo{position:absolute;right:12px;bottom:12px;background:rgba(0,0,0,.5);border-radius:10px;padding:0 7px 4px}.dc-foot.on-photo .dc-time{color:#fff}
+.dc-quote{border-left:4px solid #6366f1;background:rgba(0,0,0,.05);border-radius:8px;padding:5px 9px;margin-bottom:5px;font-size:11.5px;cursor:pointer}
+.dc-quote b,.dc-quote span{display:block;max-width:230px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dc-quote b{color:#4338ca}
+.dc-imgs{display:grid;gap:3px;width:min(250px,64vw);margin:2px 0}.dc-imgs.many{grid-template-columns:1fr 1fr}
+.dc-im{aspect-ratio:1;overflow:hidden;border-radius:9px;background:#e9edef}.dc-im img{width:100%;height:100%;object-fit:cover;cursor:pointer}
+.dc-imgs.many .dc-im:last-child:nth-child(odd){grid-column:1/-1;aspect-ratio:2}
+[id^="reply-icon-bg-"].ready{background:#128C7E}[id^="reply-icon-bg-"].ready i{color:#fff}
+@media (pointer:coarse){#chat-messages [id^="bubble-inner-"]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}
+#community-chat-view #chat-media-panel{z-index:10010}#fullscreen-image-modal{z-index:10600!important}
+#chat-media-panel .cmp-tab{font-size:10.5px!important;letter-spacing:0!important}#chat-media-panel .cmp-tab i{margin-left:1px;min-width:15px;padding:0 3px}
+</style>
 </body>
 
 </html>
