@@ -23514,15 +23514,55 @@ function flushPush(live) {
     if (COIN_PUSH_ALWAYS || !live || document.hidden) wPush(t, m, [me()]);
     try { window.showToast && window.showToast(t, m, net >= 0 ? 'success' : 'error'); } catch (e) { }
 }
+// ===== WALLET RULES V2 (from 1 Jan 2027; earlier days keep the old rules). Keep in step with wallet_worker.js =====
+const V2 = '2027-01-01', HR = 36e5;
+const v2d = ds => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(ds || ''); return !!m && m[3] + '-' + m[2] + '-' + m[1] >= V2; };
+const v2now = () => dk(new Date()) >= V2;
+const chAmt = k => k >= V2 ? 5 : 10;
+async function payRun(km, goal, k, ds) {
+    if (km < goal - 0.001) return;
+    const n = v2d(ds); await award('run_' + k, n ? 8 : 5, 'Run goal completed', ds);
+    if (n ? km >= goal * 1.25 - 0.001 : km > goal + 0.001) await award('runbonus_' + k, n ? 3 : 2, 'Extra run bonus', ds);
+}
+async function paySes(ms, x, k, ds) {
+    if (ms < 4 * HR - 60000) return;
+    const n = v2d(ds), sk = String(x.sessionType || 's').split(' ')[0], nm = x.sessionType || 'Study';
+    await award('study_' + k + '_' + sk, n ? 8 : 5, nm + ' session (4h) done', ds);
+    if (n ? ms >= 5 * HR - 60000 : ms > 4 * HR + 60000) await award('studybonus_' + k + '_' + sk, n ? 3 : 2, nm + ' extra study bonus', ds);
+}
+// Perfect week +30 and Comeback +15
+async function extraCheck(w) {
+    if (!v2now()) return;
+    const snap = await getDocSafe(wRef()), fined = (snap.exists() && snap.data().fined) || {}, now = new Date(), t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const goal = (parseFloat(stu().targetFitnessKm) || 0) / 7, day = (d, i) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + i), fk = d => 'd' + dk(d).replace(/-/g, '');
+    const clean = d => {
+        const k = dk(d), ds = fd(d); if (d >= t0 || k < V2 || k < w.since || fk(d) in fined) return false;
+        const ses = (window.sessionsDB || []).filter(x => String(x.mobile) === me() && x.dateStr === ds);
+        const okS = ['Morning', 'Afternoon', 'Evening'].every(sn => { const st = sn + ' Session', sx = ses.filter(x => x.sessionType === st); return sx.some(x => sesMs(x) >= 2 * HR - 60000 || x.status === 'IMMUNE') || window.__immDay('session', ds) || window.__immHas('session', ds, st); });
+        const km = (window.fitnessDB || []).filter(l => String(l.mobile) === me() && l.date === ds && !l.isAbsent).reduce((a, l) => a + (parseFloat(l.distance) || 0), 0);
+        return okS && (goal <= 0 || km >= goal * 0.25 - 0.001 || window.__immHas('run', ds));
+    };
+    const mon = day(t0, -((t0.getDay() + 6) % 7) - 7);
+    if ([0, 1, 2, 3, 4, 5].every(i => clean(day(mon, i)))) await award('week_' + dk(mon), 30, 'Perfect week', fd(day(mon, 5)));
+    for (let i = 4; i <= 10; i++) {
+        const f = day(t0, -i); if (!(fk(f) in fined)) continue;
+        const next = []; for (let j = 1; next.length < 3; j++) { const d = day(f, j); if (d.getDay() !== 0) next.push(d); }
+        if (next.every(clean)) await award('comeback_' + dk(f), 15, 'Comeback: 3 clean days', fd(next[2]));
+    }
+}
 async function award(key, amount, title, date, quiet) {
     if (done().indexOf(key) > -1) return;
     const tRef = doc(db, COL('wallets'), me(), 'tx', key);
+    const amt0 = amount, title0 = title;
     const made = await wTimeout(fsRunTransaction(db, async t => {
+        amount = amt0; title = title0;
         const e = await t.get(tRef); if (e.exists()) return 0;
-        const w = await t.get(wRef()), bal = w.exists() ? (w.data().balance || 0) : 0, nb = bal + amount;   // can go below 0
+        const w = await t.get(wRef()), bal = w.exists() ? (w.data().balance || 0) : 0, fine = amount < 0 && v2d(date) && /^(runmiss|studymiss|examfail|examabs)_/.test(key), fk = fine ? 'd' + date.split('/').reverse().join('') : '', used = fine && w.exists() ? ((w.data().fined || {})[fk] || 0) : 0;
+        if (fine) { const a = -Math.max(0, Math.min(-amount, 15 - used, bal + 50)); if (a !== amount) title += ' (limit reached)'; amount = a; }   // at most 15 a day, never below -50
+        const nb = bal + amount;
         const pdt = pd(date), nowT = Date.now();   // ts = end of the day the entry is FOR (so history sorts/groups by that day); at = real credit time
         t.set(tRef, { key: key, amount: nb - bal, title: title, date: date || '', ts: pdt ? Math.min(pdt.getTime() + 864e5 - 1000, nowT) : nowT, at: nowT });
-        t.set(wRef(), { balance: nb, mobile: me(), updatedAt: Date.now() }, { merge: true });
+        t.set(wRef(), Object.assign({ balance: nb, mobile: me(), updatedAt: Date.now() }, fine ? { fined: { [fk]: used - amount } } : {}), { merge: true });
         window.__wltBalance = nb;
         return 1;
     }), 20000);
@@ -23563,7 +23603,7 @@ async function backfill(w, tk, yest) {
             } });
     }
     const have = {}; let sum = 0; (await getDocs(collection(db, COL('wallets'), me(), 'tx'))).forEach(d => { have[d.id] = 1; sum += d.data().amount || 0; });
-    let bal = 0; const list = E.filter(e => !have[e.key]).sort((a, b) => a.ts - b.ts); list.forEach(e => { e.applied = e.amount; bal += e.amount; });   // oldest first
+    let bal = 0; const list = E.filter(e => !have[e.key] && !v2d(e.date)).sort((a, b) => a.ts - b.ts); list.forEach(e => { e.applied = e.amount; bal += e.amount; });   // oldest first
     for (let i = 0; i < list.length; i += 450) { const b = writeBatch(db); list.slice(i, i + 450).forEach(e => b.set(doc(db, COL('wallets'), me(), 'tx', e.key), { key: e.key, amount: e.applied, title: e.title, date: e.date, ts: e.ts, past: true })); await b.commit(); }
     const nw = { balance: sum + bal, mobile: me(), backfilled: true, since: w.since || tk, evalUpTo: w.evalUpTo || dk(yest), updatedAt: Date.now() };
     await setDoc(wRef(), nw, { merge: true }); list.forEach(e => mark(e.key));
@@ -23582,7 +23622,7 @@ async function sundayFix() {
 async function absentFix() {
     try {
         const sn = await getDocs(collection(db, COL('wallets'), me(), 'tx')), cand = [], ids = {};
-        sn.forEach(d => { ids[d.id] = 1; const x = d.data(), k = String(x.key || d.id); if ((x.amount || 0) < 0 && /^(runmiss|studymiss)_\d{4}-\d{2}-\d{2}$/.test(k)) cand.push([k, x]); });
+        sn.forEach(d => { ids[d.id] = 1; const x = d.data(), k = String(x.key || d.id); if ((x.amount || 0) < 0 && !v2d(x.date) && /^(runmiss|studymiss)_\d{4}-\d{2}-\d{2}$/.test(k)) cand.push([k, x]); });
         if (cand.length) {
             const fit = {}; (await myRuns()).forEach(l => { if (!l.isAbsent) fit[l.date] = (fit[l.date] || 0) + (parseFloat(l.distance) || 0); });
             const ses = (window.sessionsDB || []).filter(z => String(z.mobile) === me());
@@ -23620,17 +23660,19 @@ async function evaluate(soft) {
                 if (goal > 0) {   // run goal (weekly target / 7), read straight from the database so nothing is missed
                     const q = (await myRuns()).filter(l => l.date === ds);
                     let km = 0; q.forEach(l => { if (!l.isAbsent) km += parseFloat(l.distance) || 0; });
-                    if (km >= goal - 0.001) { await award('run_' + k, 5, 'Run goal completed', ds); if (km > goal + 0.001) await award('runbonus_' + k, 2, 'Extra run bonus', ds); } else if (!isSun(d) && km <= 0.001) { if (window.__immHas('run', ds)) await award('runimm_' + k, 0, 'Run absent covered by Immunity', ds, true); else await award('runmiss_' + k, -10, 'Absent on run goal', ds); }
+                    await payRun(km, goal, k, ds);
+                    if (!isSun(d) && (v2d(ds) ? km < goal * 0.25 - 0.001 : km <= 0.001)) { if (window.__immHas('run', ds)) await award('runimm_' + k, 0, 'Run absent covered by Immunity', ds, true); else await award('runmiss_' + k, v2d(ds) ? -5 : -10, v2d(ds) ? 'Run under 25% of goal' : 'Absent on run goal', ds); }
                 }
-                const ses = (window.sessionsDB || []).filter(x => String(x.mobile) === me() && x.dateStr === ds), full = ses.filter(x => (x.totalStudyMs || 0) >= 14400000 - 60000);
-                for (const x of full) { const sk = String(x.sessionType || 's').split(' ')[0]; await award('study_' + k + '_' + sk, 5, (x.sessionType || 'Study') + ' session (4h) done', ds); if ((x.totalStudyMs || 0) > 14400000 + 60000) await award('studybonus_' + k + '_' + sk, 2, (x.sessionType || 'Study') + ' extra study bonus', ds); }
+                const ses = (window.sessionsDB || []).filter(x => String(x.mobile) === me() && x.dateStr === ds);
+                for (const x of ses) await paySes(sesMs(x), x, k, ds);
                 if (!isSun(d)) {   // every study session is judged on its own: -10 for EACH session missed (Morning, Afternoon, Evening), so a whole absent day = -30
                     for (const sn of ['Morning', 'Afternoon', 'Evening']) {
                         const st = sn + ' Session', sx = ses.filter(x => x.sessionType === st);
-                        if (sx.some(x => (x.status !== 'ABSENT' && x.status !== 'IMMUNE') || (x.totalStudyMs || 0) > 0)) continue;   // this session was attended
+                        const ms = Math.max(0, ...sx.map(sesMs)), n2 = v2d(ds);
+                        if (n2 ? ms >= 2 * HR - 60000 : sx.some(x => (x.status !== 'ABSENT' && x.status !== 'IMMUNE') || (x.totalStudyMs || 0) > 0)) continue;   // no fine
                         if (done().indexOf('studymiss_' + k) > -1) continue;   // old rule already charged this whole day once: never charge it twice
                         if (window.__immDay('session', ds) || window.__immHas('session', ds, st) || sx.some(x => x.status === 'IMMUNE')) await award('sessimm_' + k + '_' + sn, 0, st + ' absent covered by Immunity', ds, true);
-                        else await award('studymiss_' + k + '_' + sn, -10, 'Absent: ' + sn + ' session', ds);
+                        else await award('studymiss_' + k + '_' + sn, !n2 ? -10 : ms < HR - 60000 ? -5 : -2, !n2 || ms < HR - 60000 ? 'Absent: ' + sn + ' session' : 'Short study: ' + sn + ' session', ds);
                     }
                 }
             }
@@ -23638,6 +23680,7 @@ async function evaluate(soft) {
             await setDoc(wRef(), { evalUpTo: dk(upto > yest ? yest : upto), updatedAt: Date.now() }, { merge: true }); try { localStorage.setItem(lsKey, tk); } catch (e) { }
         }
         await examCheck(s, w);
+        await extraCheck(w);
         liveW = w; evalOk = true; evalAt = Date.now(); if (!liveDay) liveDay = tk;   // from now on liveTick() keeps the wallet up to date by itself
     } catch (e) { console.warn('wallet eval', e); window.__wltDiag = 'coin check failed: ' + String((e && (e.code || e.message)) || e).slice(0, 70) + ' at ' + new Date().toISOString().slice(11, 19) + ' UTC'; }
     try { flushPush(); } catch (e) { }
@@ -23663,11 +23706,18 @@ async function examCheck(s, w) {
         const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(ex.date || ''); if (!m) continue;
         const dt = new Date(+m[3], +m[2] - 1, +m[1]); if (dt.getTime() < lim) continue;
         if (!ex.isEnded && dt.getTime() !== t0) continue;   // exam not ended and not today's: wait
-        if (r.status === 'IMMUNE') { await award('examimm_' + ex.id, 0, (r.immune === 'skip' ? 'Exam skip covered by Immunity: ' : 'Fail covered by Immunity: ') + ex.name, ex.date, true); } else if (r.status === 'FAIL') { if (dt.getDay() !== 0 && dt.getTime() < t0) await award('examfail_' + ex.id, -10, 'Failed exam: ' + ex.name, ex.date); }   // a FINE waits until the exam day is over
+        const n2 = v2d(ex.date);
+        if (r.status === 'IMMUNE') await award('examimm_' + ex.id, 0, (r.immune === 'skip' ? 'Exam skip covered by Immunity: ' : 'Fail covered by Immunity: ') + ex.name, ex.date, true);
+        else if (r.status === 'ABSENT') { if (n2 && ex.isEnded && dt.getDay() !== 0 && dt.getTime() < t0) await award('examabs_' + ex.id, -10, 'Missed exam: ' + ex.name, ex.date); }
+        else if (r.status === 'FAIL') { if (dt.getDay() !== 0 && dt.getTime() < t0) await award('examfail_' + ex.id, n2 ? -3 : -10, 'Failed exam: ' + ex.name, ex.date); }   // a FINE waits until the exam day is over
         else if (r.status === 'PASS') {
-            const tp = parseFloat(s.targetPercentage); if (tp > 0 && rp(r) >= tp) await award('examscore_' + ex.id, 5, 'Score target hit: ' + ex.name, ex.date);
+            const tp = parseFloat(s.targetPercentage); if (tp > 0 && rp(r) >= tp) await award('examscore_' + ex.id, n2 ? 10 : 5, 'Score target hit: ' + ex.name, ex.date);
             const all = R.filter(x => x.examId === ex.id);
-            if (ex.isEnded && all.length > 1 && !all.some(x => x.status === 'EVALUATING') && rp(r) >= Math.max.apply(null, all.filter(x => x.status === 'PASS').map(rp))) await award('examtop_' + ex.id, 5, 'Exam topper: ' + ex.name, ex.date);
+            if (ex.isEnded && all.length > 1 && !all.some(x => x.status === 'EVALUATING') && rp(r) >= Math.max.apply(null, all.filter(x => x.status === 'PASS').map(rp))) await award('examtop_' + ex.id, n2 ? 20 : 5, 'Exam topper: ' + ex.name, ex.date);
+        }
+        if (n2 && ex.isEnded && !r.isVirtual && (r.status === 'PASS' || r.status === 'FAIL')) {   // beat own average of the last 3 exams by 5 points
+            const prev = R.filter(x => String(x.mobile) === me() && !x.isVirtual && (x.status === 'PASS' || x.status === 'FAIL')).map(x => { const e = (window.examsDB || []).find(z => z.id === x.examId), d = e && pd(e.date); return e && e.isEnded && ['quiz', 'auto-quiz', 'anytime'].indexOf(e.examType) < 0 && d && d < dt && dt - d <= 90 * 864e5 ? { d: d, p: rp(x) } : null; }).filter(Boolean).sort((a, b) => b.d - a.d).slice(0, 3);
+            if (prev.length === 3 && rp(r) >= (prev[0].p + prev[1].p + prev[2].p) / 3 + 5) await award('examimp_' + ex.id, 10, 'Beat your average: ' + ex.name, ex.date);
         }
     }
 }
@@ -23686,7 +23736,7 @@ function wltRefreshUI() {   // coins changed while the wallet is open: the balan
 window.__wltChWin = async function (ds) {
     try {
         const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ds || ''); if (!m || window.currentRole !== 'student' || !me() || !isFirebaseConfigured) return false;
-        await award('chwin_' + ds, 10, 'Challenge Me: day won', m[3] + '/' + m[2] + '/' + m[1]);
+        await award('chwin_' + ds, chAmt(ds), 'Challenge Me: day won', m[3] + '/' + m[2] + '/' + m[1]);
         flushPush(true); wltRefreshUI(); return true;
     } catch (e) { console.warn('challenge coin', e); return false; }   // not lost: liveTick pays it again
 };
@@ -23696,7 +23746,7 @@ window.__wltChWin = async function (ds) {
 // Counting starts on the day this feature first ran for the student (wallet field streakSince), so nobody gets a big back-payment.
 // Bonus: +5 on every 7th day in a row, +20 on every 30th day in a row. Each streak is tracked by its start date, so a new streak can earn the bonuses again.
 
-const stBonus = m => (m % 30 === 0 ? 20 : 0) + (m % 7 === 0 ? 5 : 0);
+const stBonus = m => (m % 30 === 0 ? (v2now() ? 60 : 20) : 0) + (m % 7 === 0 ? (v2now() ? 15 : 5) : 0);
 const stNext = n => { let m = n + 1; while (!stBonus(m)) m++; return m; };
 const stSeen = {};
 let scAt = 0, scV = null;
@@ -23755,13 +23805,13 @@ async function liveTick() {
         const goal = (parseFloat(s.targetFitnessKm) || 0) / 7;
         if (goal > 0) {
             const km = (window.fitnessDB || []).filter(l => String(l.mobile) === me() && l.date === ds && !l.isAbsent).reduce((a, l) => a + (parseFloat(l.distance) || 0), 0);
-            if (km >= goal - 0.001) { await award('run_' + tk, 5, 'Run goal completed', ds); if (km > goal + 0.001) await award('runbonus_' + tk, 2, 'Extra run bonus', ds); }
+            await payRun(km, goal, tk, ds);
         }
         // 2. 4-hour study session done: +5 (+2 when beaten), paid when the session has ENDED
         for (const x of ses) {
             const ms = sesMs(x), sk = String(x.sessionType || 's').split(' ')[0];
             if (x.status !== 'COMPLETED' && Date.now() < sesEndMs(x)) continue;   // 2026-12-05: the study coins (and the extra bonus) are paid only AFTER the session has ended (End pressed, or the session time is over), not while it is still running
-            if (ms >= 14400000 - 60000) { await award('study_' + tk + '_' + sk, 5, (x.sessionType || 'Study') + ' session (4h) done', ds); if (ms > 14400000 + 60000) await award('studybonus_' + tk + '_' + sk, 2, (x.sessionType || 'Study') + ' extra study bonus', ds); }
+            await paySes(ms, x, tk, ds);
         }
         // 3. FINES (absent run, absent study sessions, failed exam) are NOT charged here any more: they wait until the day is over (midnight check in evaluate / examCheck).
         // 4. exam result ready / exam ended (local data; re-checked when results change or every 2 minutes)
@@ -23771,7 +23821,7 @@ async function liveTick() {
         if (!liveW.streakSince) { liveW.streakSince = tk; try { await setDoc(wRef(), { streakSince: tk, updatedAt: Date.now() }, { merge: true }); } catch (e) { liveW.streakSince = ''; } }
         if (liveW.streakSince) await streakAward(streakCalc());
         // 6. Challenge Me: +10 coins for every day won. Normally paid the moment the check-in is saved (window.__wltChWin); today and yesterday are re-checked here in case that payment could not be made (no network).
-        try { const W = window.__chWonDays ? window.__chWonDays() : []; for (const d of W) await award('chwin_' + d, 10, 'Challenge Me: day won', fd(pk(d))); } catch (e) { console.warn('wallet challenge coin', e); }
+        try { const W = window.__chWonDays ? window.__chWonDays() : []; for (const d of W) await award('chwin_' + d, chAmt(d), 'Challenge Me: day won', fd(pk(d))); } catch (e) { console.warn('wallet challenge coin', e); }
     } catch (e) { console.warn('wallet live', e); window.__wltDiag = 'live coin check failed: ' + String((e && (e.code || e.message)) || e).slice(0, 70) + ' at ' + new Date().toISOString().slice(11, 19) + ' UTC'; }
     const had = PQ.length; flushPush(true); liveBusy = false;
     if (had) wltRefreshUI();
@@ -24268,8 +24318,14 @@ window.__wltGrant = async function (mobile, key, amount, title) {
     const made = await fsRunTransaction(db, async t => {
         const e = await t.get(tR); if (e.exists()) return 0;
         const w = await t.get(wR), b = w.exists() ? (w.data().balance || 0) : 0;
+        const extra = {};
+        if (v2now() && key.indexOf('doubt_') === 0) {
+            const day = dk(new Date()), o = (w.exists() && w.data().dbt) || {}, by = o.d === day ? (o.by || []) : [], asAdmin = me() === '9475757821';
+            if (by.length >= 3 || (!asAdmin && by.indexOf(me()) > -1)) return 0;
+            extra.dbt = { d: day, by: by.concat(me()) };
+        }
         t.set(tR, { key: key, amount: amount, title: title, date: fd(new Date()), ts: ts, at: ts });
-        t.set(wR, { balance: b + amount, mobile: mobile, updatedAt: ts }, { merge: true });
+        t.set(wR, Object.assign({ balance: b + amount, mobile: mobile, updatedAt: ts }, extra), { merge: true });
         return amount;
     });
     if (made) wPush('+' + amount + ' coins earned', title, [mobile], { from: me() });
@@ -24305,7 +24361,7 @@ async function showWallet() {
 <div class="wl-brand">${coin(16)}EXAMA WALLET</div>
 <div class="wl-mainbal"><span class="wl-lbl">AVAILABLE COINS</span><div class="wl-balrow">${coin(46)}<span id="wlt-bal" class="wl-bal">--</span></div></div>
 <div class="wl-hold"><div><small>CARD HOLDER</small><b class="truncate">${esc(stu().name || 'Student')}</b></div><div><small>MOBILE</small><b>•••• ${esc(me().slice(-4))}</b></div></div>
-<div class="wl-strap"><div class="wl-rules" id="wlt-rules" aria-hidden="true" onclick="window.wltRules(0)"><div class="wl-cell up"><b>+5</b><span class="wl-ics"><i class="fa-solid fa-person-running" role="img" title="Daily run goal" aria-label="Daily run goal"></i><i class="fa-solid fa-book-open" role="img" title="4h study done" aria-label="4h study done"></i><i class="fa-solid fa-bullseye" role="img" title="Exam score goal" aria-label="Exam score goal"></i><i class="fa-solid fa-trophy" role="img" title="Exam topper" aria-label="Exam topper"></i></span><em>Goals</em></div><div class="wl-cell bn"><b>+2</b><span class="wl-ics"><i class="fa-solid fa-star" role="img" title="Bonus for going past the run or study goal" aria-label="Bonus for going past the run or study goal"></i></span><em>Extra bonus</em></div><div class="wl-cell dn"><b>−10</b><span class="wl-ics"><i class="fa-solid fa-person-running" role="img" title="Absent on run goal" aria-label="Absent on run goal"></i><i class="fa-solid fa-book-open" role="img" title="Absent in a study session: −10 for each session (Morning, Afternoon, Evening)" aria-label="Absent in a study session: minus 10 for each session"></i><i class="fa-solid fa-file-circle-xmark" role="img" title="Failed exam" aria-label="Failed exam"></i></span><em>Absent/Fail</em></div><div class="wl-sun"><span><i class="fa-solid fa-bolt"></i>Coins at once</span><span><i class="fa-solid fa-fire"></i>Challenge Me day +10</span><span><i class="fa-solid fa-moon"></i>Fines at day end</span><span><i class="fa-solid fa-sun"></i>No penalty on Sundays</span></div><button type="button" class="wl-chpin" onclick="event.stopPropagation();window.wltChangePin()"><i class="fa-solid fa-key"></i>Change Wallet PIN<i class="fa-solid fa-chevron-right"></i></button></div><button type="button" class="wl-rulebtn" id="wlt-rbtn" aria-expanded="false" aria-controls="wlt-rules" onclick="window.wltRules()"><i class="fa-solid fa-circle-info"></i>Wallet Rules<i class="fa-solid fa-chevron-up wl-rc"></i></button></div></div>
+<div class="wl-strap"><div class="wl-rules" id="wlt-rules" aria-hidden="true" onclick="window.wltRules(0)"><div class="wl-cell up"><b>${v2now() ? '+8' : '+5'}</b><span class="wl-ics"><i class="fa-solid fa-person-running" role="img" title="Daily run goal" aria-label="Daily run goal"></i><i class="fa-solid fa-book-open" role="img" title="4h study done" aria-label="4h study done"></i><i class="fa-solid fa-bullseye" role="img" title="Exam score goal" aria-label="Exam score goal"></i><i class="fa-solid fa-trophy" role="img" title="Exam topper" aria-label="Exam topper"></i></span><em>Goals</em></div><div class="wl-cell bn"><b>${v2now() ? '+3' : '+2'}</b><span class="wl-ics"><i class="fa-solid fa-star" role="img" title="Bonus for going past the run or study goal" aria-label="Bonus for going past the run or study goal"></i></span><em>Extra bonus</em></div><div class="wl-cell dn"><b>${v2now() ? '−5' : '−10'}</b><span class="wl-ics"><i class="fa-solid fa-person-running" role="img" title="Absent on run goal" aria-label="Absent on run goal"></i><i class="fa-solid fa-book-open" role="img" title="Absent in a study session: −10 for each session (Morning, Afternoon, Evening)" aria-label="Absent in a study session: minus 10 for each session"></i><i class="fa-solid fa-file-circle-xmark" role="img" title="Failed exam" aria-label="Failed exam"></i></span><em>Absent/Fail</em></div><div class="wl-sun"><span><i class="fa-solid fa-bolt"></i>Coins at once</span><span><i class="fa-solid fa-fire"></i>Challenge Me day +${v2now() ? 5 : 10}</span>${v2now() ? '<span>Exam target +10, topper +20, improve +10</span><span>Missed exam −10, fail −3, 1–2h study −2</span><span>Perfect week +30, comeback +15</span><span>Max fine 15 a day</span>' : ''}<span><i class="fa-solid fa-moon"></i>Fines at day end</span><span><i class="fa-solid fa-sun"></i>No penalty on Sundays</span></div><button type="button" class="wl-chpin" onclick="event.stopPropagation();window.wltChangePin()"><i class="fa-solid fa-key"></i>Change Wallet PIN<i class="fa-solid fa-chevron-right"></i></button></div><button type="button" class="wl-rulebtn" id="wlt-rbtn" aria-expanded="false" aria-controls="wlt-rules" onclick="window.wltRules()"><i class="fa-solid fa-circle-info"></i>Wallet Rules<i class="fa-solid fa-chevron-up wl-rc"></i></button></div></div>
 <div class="wl-face wl-back" id="wlt-back" style="pointer-events:none"><button type="button" class="wl-qrb" onclick="window.wltFlip(0)" aria-label="Back to card"><i class="fa-solid fa-rotate-left"></i></button>
 <div class="wl-qr" id="wlt-qr">${qr}</div><div class="truncate" style="font-size:14px;font-weight:900;max-width:80%">${esc(stu().name || 'My QR')}</div><div style="font-size:10px;font-weight:700;color:rgba(255,255,255,.5)">Show this QR to receive coins</div>
 <button type="button" class="wl-send" style="margin-top:6px" onclick="window.wltScan()"><i class="fa-solid fa-paper-plane"></i>Send Coin</button></div></div></div><div class="wl-qa"><button type="button" onclick="window.wltScan()"><i class="fa-solid fa-paper-plane"></i>Send</button><button type="button" onclick="window.wltFlip(1)"><i class="fa-solid fa-qrcode"></i>Receive</button><button type="button" onclick="window.wltStore()"><i class="fa-solid fa-store"></i>Store</button><button type="button" onclick="window.wltInv()"><i class="fa-solid fa-box-open"></i>Items</button></div><div id="wlt-streak" class="wl-stks"></div></div>
@@ -24340,7 +24396,8 @@ const IMT = {
     combo: { n: 'Combo Day Pass', sfx: '', g: 'COMBO', ic: 'fa-layer-group', c: '#f472b6,#f59e0b', d: 'Pick a date. Your daily run and all three study sessions are covered: no Absent marks and no penalties.', tip: 'Best value for a busy or travel day.', sc: ['day'], pr: { day: 450 } }
 };
 const IMP = { one: 100, day: 300 };
-const imPrice = (k, s) => (IMT[k].pr || IMP)[s], imScopes = k => IMT[k].sc || ['one', 'day'], imNm = k => IMT[k].n + (IMT[k].sfx == null ? ' Immunity' : IMT[k].sfx);
+const IMP2 = { session: { one: 20, day: 50 }, run: { one: 20 }, examskip: { one: 40, day: 100 }, examfail: { one: 30, day: 80 }, avg: { one: 50, day: 100 }, shield: { one: 60, day: 140 }, chall: { day: 60 }, combo: { day: 70 } };
+const imPrice = (k, s) => (v2now() ? IMP2[k] : (IMT[k].pr || IMP))[s], imScopes = k => IMT[k].sc || ['one', 'day'], imNm = k => IMT[k].n + (IMT[k].sfx == null ? ' Immunity' : IMT[k].sfx);
 let IMS = [], IS = {};
 const imToday = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
 const imId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -24442,12 +24499,13 @@ async function imBuy() {
     const rec = { key: 'imm_' + id, kind: 'imm', amount: 0, itype: IS.t, scope: IS.s, date: '', skey: '', sname: '', ts: now, at: now };
     try {
         await fsRunTransaction(db, async t => { const w = await t.get(wRef()), bal = w.exists() ? (w.data().balance || 0) : 0; if (bal < price) throw new Error('low');
-            t.set(wRef(), { balance: bal - price, mobile: me(), updatedAt: now }, { merge: true });
+            const buys = ((w.exists() && w.data().buys) || []).filter(x => now - x < 7 * 864e5); if (v2now() && buys.length >= 2) throw new Error('limit');
+            t.set(wRef(), { balance: bal - price, buys: buys.concat(now), mobile: me(), updatedAt: now }, { merge: true });
             t.set(doc(db, COL('wallets'), me(), 'tx', 'store_' + id), { key: 'store_' + id, amount: -price, title: 'Bought ' + ttl, date: '', ts: now, at: now });
             t.set(doc(db, COL('wallets'), me(), 'tx', rec.key), rec); window.__wltBalance = bal - price; });
         const el = $('wlt-bal'); if (el) el.textContent = window.__wltBalance;
         await immLoad(); imDone('Immunity bought', ttl, rec.key);
-    } catch (e) { imFail(e.message === 'low' ? 'Not enough coins' : 'Could not buy. Check your connection.'); }
+    } catch (e) { imFail(e.message === 'low' ? 'Not enough coins' : e.message === 'limit' ? 'Limit: 2 immunities in 7 days' : 'Could not buy. Check your connection.'); }
 }
 window.wltAct = function (key) { const x = IMS.find(z => z.key === key); if (!x) return; IS = { t: x.itype, s: x.scope, i: null, act: key }; imRenderAct(); };
 window.wltPickI = i => { IS.i = i; imRenderAct(); };
@@ -32296,7 +32354,7 @@ function mpDrawTab(tab, body) {
                 out += sec('🪙 EXAMA WALLET (COINS)', () => (typeof window.__wltBalance === 'number'
                     ? `Coin balance: ${window.__wltBalance} coins.`
                     : 'Coin balance not loaded yet (the student has not opened the wallet in this session).')
-                    + ' Rules: +5 coins for the daily run goal (+2 extra if exceeded), +5 for a full 4-hour study session (+2 extra if exceeded), +5 for hitting the exam score target, +5 for topping an exam. Penalties: -10 for EACH study session you are absent from (Morning, Afternoon and Evening are fined separately, so missing one session is -10, two is -20 and a whole absent day is -30), -10 when no run is logged for the day, and -10 for a failed exam. Falling short of a goal or target while you were present is not penalised. Sundays carry no penalty. Coins can be sent to friends and are protected by a 4-digit wallet PIN. The wallet Store sells Immunity (Study Session, Exam Skip, Exam Fail, Running): 100 coins partial (one session or exam), 300 coins full day; bought with the wallet PIN, activated later on any date, and giftable. An active Immunity removes the Absent mark, the -10 penalty and the average drop. All wallets were reset to 0 coins on 06 Oct 2026. Students can ask a friend for coins (Ask coin on the Scan screen); it is a loan to be returned within the week, with 1 extra coin per day late, and if unpaid the system auto-cuts the coins + extra + a 100-coin fine from the borrower and gives it to the lender.');
+                    + ' Rules from 1 January 2027: +8 for the daily run goal (+3 for 125 percent), +8 for a 4 hour study session (+3 for 5 hours), +10 for the exam score target, +20 for topping an exam, +10 for beating your last 3 exam average by 5 points, +5 for a Challenge Me day, +15 for every 7 day streak, +60 for every 30 day streak, +30 for a perfect week, +15 for a comeback (3 clean days after a fine). Fines: study session under 1 hour -5, 1 to 2 hours -2; run under 25 percent of goal -5; missed exam -10; failed exam -3. At most 15 is fined per day and fines never take a wallet below -50. No penalty on Sundays. Coins can be sent to friends and are protected by a 4-digit wallet PIN. The Store sells Immunity from 20 coins, at most 2 purchases in 7 days. All wallets were reset to 0 coins on 06 Oct 2026. Students can ask a friend for coins (Ask coin on the Scan screen).');
 
                 out += sec('📝 EXAM PERFORMANCE ANALYTICS', () => {
                     const all = (typeof getComputedResults === 'function' ? getComputedResults() : []).filter(r => r.mobile === mobile && !r.isVirtual);
