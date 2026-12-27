@@ -27075,7 +27075,7 @@ function mpDrawTab(tab, body) {
             // One PDF engine for Report + Budget: renders off-screen at A4 width (never cut by the scroll area), shows the loader at once,
             // no 8-second kill, canvases (charts) are copied as images, page breaks avoid splitting rows.
             window.exaMakePdf = function (src, filename, o) {
-                o = o || {}; const W = 800, silent = !!o.silent, wantB64 = !!o.returnBase64;   // silent = background job (no loader / toasts), returnBase64 = hand the PDF back instead of downloading it
+                o = o || {}; const W = 800, silent = !!o.silent, wantB64 = !!o.returnBase64, inApp = !!(window.flutter_inappwebview && window.flutter_inappwebview.callHandler);   // silent = background job (no loader / toasts), returnBase64 = hand the PDF back instead of downloading it
                 if (window.__pdfBusy) { if (!silent && window.showToast) window.showToast('Please wait', 'Your PDF is already being created.', 'info'); return Promise.resolve(null); }
                 window.__pdfBusy = true;
                 if (!silent) window.showLoader && window.showLoader('Creating PDF');
@@ -27106,7 +27106,7 @@ function mpDrawTab(tab, body) {
                         clearTimeout(kill); wrap.remove(); if (hideCss) hideCss.remove(); window.__pdfBusy = false;
                         if (!silent) {
                             window.hideLoader && window.hideLoader();
-                            if (ok) window.showToast && window.showToast('PDF ready', 'Saved to your downloads.', 'success');
+                            if (ok) { if (!inApp) window.showToast && window.showToast('PDF ready', 'Saved to your downloads.', 'success'); }
                             else { console.error(err); window.showCustomAlert && window.showCustomAlert('PDF failed', 'Could not create the PDF. Please try again.', 'info'); }
                         } else if (!ok) console.error('Background PDF failed', err);
                         resolve(ok ? (data || true) : null);
@@ -27123,6 +27123,7 @@ function mpDrawTab(tab, body) {
                             if (window.__exLib) await window.__exLib('html2pdf');
                             const w = html2pdf().set(opt).from(host);
                             if (wantB64) w.outputPdf('datauristring').then(d => end(true, null, String(d).split(',')[1])).catch(e => end(false, e));
+                            else if (inApp) w.toPdf().get('pdf').then(pdf => { const b = String(pdf.output('datauristring')).split(',')[1]; end(true, null, o.alsoB64 ? b : undefined); if (!silent) window.exaPdfReady(b, filename); }).catch(e => end(false, e));   // the app cannot save a browser download
                             else if (o.alsoB64) w.toPdf().get('pdf').then(pdf => { pdf.save(filename); end(true, null, String(pdf.output('datauristring')).split(',')[1]); }).catch(e => end(false, e));
                             else w.save().then(() => end(true)).catch(e => end(false, e));
                         } catch (e) { end(false, e); }
@@ -58450,6 +58451,32 @@ try{if(localStorage.getItem('exama_lock_'+mob)==='1'){NovaTile.openApp('lock');r
  new MutationObserver(function(){if(!due){due=true;requestAnimationFrame(run)}}).observe(list,{childList:true,subtree:true});run();
 })();
 </script>
+<script id="exa-pdf-ready">/* 2026-12-26: in the app, a finished PDF goes to the phone through share.file */
+(function(){
+var W=window,D=document,css=D.createElement('style');
+css.textContent='#exa-pdf{position:fixed;inset:0;z-index:2147483200;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;padding:12px 12px calc(env(safe-area-inset-bottom,0px) + 14px);font-family:Inter,system-ui,sans-serif}'
++'html.dm #exa-pdf{background:rgba(255,255,255,.4)}'
++'#exa-pdf .c{width:100%;max-width:420px;background:#fff;color:#111;border-radius:32px;padding:24px 20px 18px;text-align:center}'
++'#exa-pdf h3{margin:0 0 8px;font-size:19px;font-weight:700;color:#111}#exa-pdf p{margin:0 0 18px;font-size:14px;line-height:1.5;color:#55555c;overflow-wrap:anywhere}'
++'#exa-pdf .r{display:flex;gap:10px}#exa-pdf button{flex:1;height:50px;border:0;border-radius:18px;font-size:15px;font-weight:600;background:#f0f0f2;color:#111}#exa-pdf button.ok{background:#3482ff;color:#fff}';
+D.head.appendChild(css);
+function shut(){var e=D.getElementById('exa-pdf');if(e)e.remove()}
+function fail(){if(W.showToast)W.showToast('Could not save','Please try again.','error')}
+W.exaPdfReady=function(b64,name){
+shut();
+var o=D.createElement('div');o.id='exa-pdf';
+o.innerHTML='<div class="c" role="dialog" aria-label="PDF ready"><h3>PDF ready</h3><p></p><div class="r"><button type="button">Close</button><button type="button" class="ok">Save or share</button></div></div>';
+o.querySelector('p').textContent=name;
+var bt=o.querySelectorAll('button');
+bt[0].onclick=shut;
+bt[1].onclick=function(){
+shut();
+W.flutter_inappwebview.callHandler('median','share.file',{b64:b64,name:name,mime:'application/pdf',title:name}).then(function(r){if(!(r&&r.ok))fail()},fail)};
+o.onclick=function(e){if(e.target===o)shut()};
+D.body.appendChild(o)};
+W.addEventListener('exama-back',function(e){if(!D.getElementById('exa-pdf'))return;shut();try{e.preventDefault();e.stopImmediatePropagation()}catch(x){}},true);
+})();
+</script>
 <script id="exa-share-sheet">/* 2026-12-26: share sheet in the style of Instagram (no tabs): search, student photos, Discuss / More apps / Copy */
 (function(){
 var W=window,D=document;
@@ -58466,6 +58493,8 @@ css.textContent='[id^="ns-"] .fa-wand-magic-sparkles::before,.nn-grid .fa-wand-m
 +'#xs .ac{display:flex;justify-content:space-around;border-top:1px solid #eef0f4;padding:12px 10px 14px;flex:none}#xs .a{border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:#1f2937;min-width:76px;padding:0}#xs .a i{width:56px;height:56px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:21px;background:#f0f1f4;color:#0f172a}#xs .a.d i{background:linear-gradient(135deg,#6366f1,#2563eb);color:#fff}#xs .a:active i{transform:scale(.93)}'
 +'#xs .sb{display:none;flex-direction:column;gap:9px;border-top:1px solid #eef0f4;padding:10px 14px 14px;flex:none}#xs .sb input{border:0;background:#f0f1f4;border-radius:12px;height:40px;padding:0 12px;font-size:14px;outline:0;color:#0f172a;box-shadow:none}#xs .sb button{border:0;border-radius:12px;height:46px;background:#2563eb;color:#fff;font-weight:800;font-size:14px}'
 +'#xs.sel .sb{display:flex}#xs.sel .ac{display:none}'
++'html.dm #xs{filter:invert(1) hue-rotate(180deg)}html.dm #xs img{filter:none!important}'
++'#xs.dk{background:rgba(0,0,0,.6)}#xs.dk .sh{background:#1c1c1e;color:#f5f5f7}#xs.dk .gr{background:#4a4a50}#xs.dk .sr,#xs.dk .sb input,#xs.dk .a i{background:#2c2c2e}#xs.dk .sr input,#xs.dk .sb input,#xs.dk .a i{color:#f5f5f7}#xs.dk .sr input{background:none}#xs.dk .p,#xs.dk .a{color:#e5e5ea}#xs.dk .av img{background:#2c2c2e}#xs.dk .av em{border-color:#1c1c1e}#xs.dk .ac,#xs.dk .sb{border-top-color:#333338}#xs.dk .a.d i{background:linear-gradient(135deg,#6366f1,#2563eb);color:#fff}'
 +'@keyframes xsF{from{opacity:0}}@keyframes xsU{from{transform:translateY(100%)}}';
 D.head.appendChild(css);
 var base=W.exShare,shut=null;
@@ -58479,6 +58508,9 @@ if(t&&x.indexOf(t.replace(/\u2026$/,''))===0)t='';
 return [t,x,o.url].filter(Boolean).join('\n')}
 function isImg(f){return !!(f&&/^image\//.test(f.type||''))}
 function upload(f){
+if(!W.uploadFileToDrive)return oldUpload(f);
+return W.uploadFileToDrive(f,'chat_img',false).catch(function(e){console.warn('drive upload',e);return oldUpload(f)})}
+function oldUpload(f){
 return Promise.resolve(W.compressImage?W.compressImage(f,1200,1200,.85):f).catch(function(){return f}).then(function(c){
 var fd=new FormData();fd.append('image',c||f);return fetch(W.WORKER_URL+'upload',{method:'POST',body:fd})})
 .then(function(r){return r.json()}).then(function(d){if(!d||!d.success)throw new Error('upload');return d.data.url})}
@@ -58498,24 +58530,42 @@ toast('Shared','Posted in Discuss','success');
 try{if(W.sendOneSignalPush)W.sendOneSignalPush(name+' in Discus',txt||'\uD83D\uDCF7 Photo',urls[0]||null,{category:'discus'})}catch(e){}})
 }).catch(function(e){console.warn('share to discuss',e);toast('Not sent','Could not post in Discuss. Try again.','error')})}
 function b64(f){return new Promise(function(ok,no){var r=new FileReader();r.onload=function(){ok(String(r.result).split(',')[1]||'')};r.onerror=no;r.readAsDataURL(f)})}
-function other(o){return Promise.resolve(base?base(o):'')}
+function app(){var f=W.flutter_inappwebview;return f&&f.callHandler?f:null}
+function ask(name,data){return app().callHandler('median',name,data).then(function(r){if(!(r&&r.ok))throw new Error((r&&r.error)||name);return 'native'})}
+function pageShare(o){return ask('share.page',{url:o.url||'https://connectsubhankarinfo-lang.github.io/EXAMA/',text:plain(o.text||o.title||'')})
+.catch(function(e){console.warn('share',e);toast('Could not share','Please try again.','error');return 'cancel'})}
 function moreApps(o){
-var f=W.flutter_inappwebview;
-if(!(o.file&&f&&f.callHandler))return other(o);
-return b64(o.file).then(function(d){return f.callHandler('median','share.file',{b64:d,name:o.file.name||'exama.jpg',mime:o.file.type||'image/jpeg',title:o.title||'EXAMA',text:o.text||''})})
-.then(function(r){if(!(r&&r.ok))throw 0;return 'native'}).catch(function(){return other(o)})}
+/* browser: the site's own share, saved before this sheet replaced window.exShare */
+if(!app())return Promise.resolve(base?base(o):'');
+if(!o.file)return pageShare(o);
+return b64(o.file).then(function(d){return ask('share.file',{b64:d,name:o.file.name||'exama.jpg',mime:o.file.type||'image/jpeg',title:o.title||'EXAMA',text:o.text||''})})
+.catch(function(e){console.warn('share file',e);toast('Picture not shared','Sharing the text instead.','error');return pageShare(o)})}
 function copy(o){
 var t=textOf(o);
 function old(){var a=el('textarea');a.value=t;D.body.appendChild(a);a.select();try{D.execCommand('copy');toast('Copied','','success')}catch(e){toast('Could not copy','','error')}a.remove()}
 if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(function(){toast('Copied','','success')},old);else old()}
 function recentKey(){return 'xs_recent_'+(W.loggedInMobile||'')}
 function recent(){try{return JSON.parse(localStorage.getItem(recentKey()))||[]}catch(e){return []}}
+function darkScreen(){
+var n=D.elementFromPoint(W.innerWidth/2,W.innerHeight/2),col=null,flips=0;
+for(;n&&n.nodeType===1;n=n.parentElement){
+var s=getComputedStyle(n);
+if(!col&&n.getBoundingClientRect().width>=W.innerWidth*.8){
+var m=s.backgroundColor.match(/[\d.]+/g);
+if(m&&(m.length<4||+m[3]>.6))col=m;
+else{var gr=s.backgroundImage.match(/gradient\(.*?rgba?\(([^)]+)\)/);if(gr)col=gr[1].match(/[\d.]+/g)}}
+if(col&&/invert\(1\)/.test(s.filter))flips++}
+if(!col){col=[255,255,255];if(D.documentElement.classList.contains('dm'))flips=1}
+var dark=.299*col[0]+.587*col[1]+.114*col[2]<110;
+return flips%2?!dark:dark}
 function sheet(o){return new Promise(function(done){
 if(shut)shut('cancel');
+[].forEach.call(D.querySelectorAll('#xs'),function(x){x.remove()});
+var dark=darkScreen(),dead=false;
 var bg=el('div'),box=el('div','sh'),sr=el('div','sr'),q=el('input'),g=el('div','g'),ac=el('div','ac'),sb=el('div','sb'),msg=el('input'),send=el('button',null,'Send'),sel={};
-bg.id='xs';box.setAttribute('role','dialog');box.setAttribute('aria-label','Share');
+bg.id='xs';if(dark)bg.className='dk';box.setAttribute('role','dialog');box.setAttribute('aria-label','Share');
 q.placeholder='Search';q.setAttribute('aria-label','Search students');msg.placeholder='Write a message\u2026';msg.maxLength=200;send.type='button';
-function close(r){if(shut!==close)return;shut=null;bg.remove();done(r)}
+function close(r){if(dead)return;dead=true;if(shut===close)shut=null;bg.remove();done(r)}
 shut=close;
 var rec=recent();
 function pos(m){var i=rec.indexOf(m);return i<0?999:i}
@@ -58538,7 +58588,7 @@ function act(cls,icon,label,fn){var b=el('button','a'+cls),i=el('i','fa-solid '+
 act(' d','fa-comments','Discuss',function(){close('discus');toDiscus(o)});
 act('','fa-share-nodes','More apps',function(){
 /* started straight from the tap, so a browser still allows its own share box */
-var p=moreApps(o);shut=null;bg.remove();p.then(function(r){done(r===undefined?'native':r)},function(){done('cancel')})});
+if(dead)return;var p=moreApps(o);dead=true;if(shut===close)shut=null;bg.remove();p.then(function(r){done(r===undefined?'native':r)},function(){done('cancel')})});
 act('','fa-copy','Copy',function(){copy(o);close('copy')});
 send.onclick=function(){
 var mobs=Object.keys(sel);if(!mobs.length)return;
@@ -58559,7 +58609,7 @@ D.body.appendChild(bg);draw()})}
 function share(o){return sheet(o||{})}
 W.addEventListener('exama-back',function(e){if(!shut)return;shut('cancel');try{e.preventDefault();e.stopImmediatePropagation()}catch(x){}},true);
 /* the app may wrap exShare after the page loads: keep that as "More apps", and put the sheet in front */
-function hook(){var f=W.exShare;if(f&&!f.xs)base=f;var g=function(o){return share(o)};g.xs=1;W.exShare=g}
+function hook(){var g=function(o){return share(o)};g.xs=1;W.exShare=g}
 W.novaShare=share;
 W.addEventListener('load',function(){setTimeout(hook,1200);setTimeout(hook,6000)});
 })();</script>
@@ -58570,21 +58620,19 @@ if(!m||/EXAMA_NOVA_TILE/.test(ua))return;
 var mine=m[1];
 function newer(a,b){a=String(a).replace(/^v/i,'').split('+')[0].split('.');b=String(b).split('.');for(var i=0;i<3;i++){var x=(parseInt(a[i],10)||0)-(parseInt(b[i],10)||0);if(x)return x>0}return false}
 function el(t,c,x){var e=D.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
-var CSS='#exa-must{position:fixed;inset:0;z-index:2147483647;background:#fff;color:#0f172a;display:flex;flex-direction:column;font-family:Inter,system-ui,sans-serif;animation:emF .3s both;-webkit-tap-highlight-color:transparent}'
-+'#exa-must .hd{position:relative;flex:none;overflow:hidden;background:linear-gradient(160deg,#4f46e5 0%,#2563eb 55%,#06b6d4 100%);color:#fff;text-align:center;padding:calc(env(safe-area-inset-top,0px) + 46px) 24px 44px;border-radius:0 0 36px 36px}'
-+'#exa-must .hd i.o{position:absolute;border-radius:50%;background:rgba(255,255,255,.12);animation:emB 6s ease-in-out infinite}'
-+'#exa-must .ic{position:relative;width:92px;height:92px;margin:0 auto 18px}#exa-must .ic span{position:absolute;inset:0;border-radius:28px;background:rgba(255,255,255,.35);animation:emP 2s ease-out infinite}#exa-must .ic span+span{animation-delay:1s}#exa-must .ic div{position:relative;width:92px;height:92px;border-radius:28px;background:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 16px 34px -12px rgba(15,23,42,.45)}#exa-must .ic svg{width:44px;height:44px;animation:emA 1.6s ease-in-out infinite}'
-+'#exa-must h1{margin:0;font-size:25px;line-height:1.2;font-weight:900;color:#fff;position:relative}#exa-must .hd p{margin:8px auto 0;max-width:290px;font-size:13.5px;line-height:1.45;color:rgba(255,255,255,.9);position:relative}'
-+'#exa-must .vs{display:flex;align-items:center;justify-content:center;gap:10px;margin:-17px 0 6px;position:relative;flex:none}#exa-must .vs span{background:#fff;border-radius:99px;padding:8px 15px;font-size:12.5px;font-weight:800;color:#64748b;box-shadow:0 8px 20px -10px rgba(15,23,42,.35)}#exa-must .vs span.n{color:#fff;background:#0f172a}#exa-must .vs i{width:24px;height:24px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;color:#4f46e5;font-size:11px;box-shadow:0 4px 12px -6px rgba(15,23,42,.4)}'
-+'#exa-must .bd{flex:1;min-height:0;overflow-y:auto;padding:12px 22px 8px;width:100%;max-width:520px;margin:0 auto}#exa-must h2{font-size:12px;font-weight:900;letter-spacing:.09em;text-transform:uppercase;color:#64748b;margin:6px 0 10px}#exa-must h3{font-size:14px;font-weight:800;margin:14px 0 8px;color:#0f172a}'
-+'#exa-must .li{display:flex;gap:11px;align-items:flex-start;background:#f5f7fc;border-radius:16px;padding:12px 13px;margin-bottom:8px;font-size:13.5px;line-height:1.45;animation:emU .4s both}#exa-must .li i{flex:none;width:22px;height:22px;border-radius:50%;background:#dcfce7;color:#15803d;display:flex;align-items:center;justify-content:center;font-size:10px;margin-top:-1px}'
-+'#exa-must .ft{flex:none;padding:12px 22px calc(env(safe-area-inset-bottom,0px) + 18px);width:100%;max-width:520px;margin:0 auto;text-align:center}'
-+'#exa-must button{position:relative;overflow:hidden;width:100%;height:56px;border:0;border-radius:18px;background:linear-gradient(135deg,#4f46e5,#2563eb);color:#fff;font-size:16.5px;font-weight:900;box-shadow:0 14px 28px -12px rgba(37,99,235,.75)}#exa-must button:after{content:"";position:absolute;top:0;bottom:0;width:70px;left:-90px;background:linear-gradient(100deg,transparent,rgba(255,255,255,.35),transparent);animation:emS 2.6s ease-in-out infinite}#exa-must button:active{transform:scale(.98)}'
-+'#exa-must small{display:block;margin-top:10px;font-size:11.5px;color:#94a3b8}'
-+'@keyframes emF{from{opacity:0}}@keyframes emU{from{opacity:0;transform:translateY(10px)}}@keyframes emP{from{transform:scale(1);opacity:.8}to{transform:scale(1.55);opacity:0}}@keyframes emA{0%,100%{transform:translateY(3px)}50%{transform:translateY(-5px)}}@keyframes emB{50%{transform:translateY(14px)}}@keyframes emS{0%,40%{left:-90px}100%{left:110%}}'
-+'@media (max-height:620px){#exa-must .hd{padding-top:calc(env(safe-area-inset-top,0px) + 20px);padding-bottom:32px}#exa-must .ic{display:none}}'
-+'@media (prefers-reduced-motion:reduce){#exa-must *{animation:none!important}}';
-var ICON='<svg viewBox="0 0 24 24" fill="none" stroke="#4f46e5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5.5 11.5 12 5l6.500 6.500"/></svg>';
+var CSS='#exa-must{position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;padding:12px 12px calc(env(safe-area-inset-bottom,0px) + 14px);font-family:Inter,system-ui,sans-serif;animation:emF .25s both;-webkit-tap-highlight-color:transparent}'
++'html.dm #exa-must{background:rgba(255,255,255,.4)}'
++'#exa-must .c{width:100%;max-width:420px;max-height:80%;display:flex;flex-direction:column;background:#fff;color:#111;border-radius:32px;padding:24px 22px 18px;animation:emU .36s cubic-bezier(.22,1,.36,1) both}'
++'#exa-must h1{margin:0;text-align:center;font-size:19px;line-height:1.3;font-weight:700;color:#111}'
++'#exa-must .vs{margin:6px 0 14px;text-align:center;font-size:13px;color:#8c8c93}'
++'#exa-must .bd{min-height:0;overflow-y:auto;margin-bottom:18px;font-size:14.5px;line-height:1.5;color:#3c3c43}'
++'#exa-must h3{margin:10px 0 4px;font-size:14px;font-weight:700;color:#111}'
++'#exa-must ul{margin:0;padding-left:18px;list-style:disc}#exa-must li{margin-bottom:5px}'
++'#exa-must button{flex:none;width:100%;height:50px;border:0;border-radius:18px;background:#3482ff;color:#fff;font-size:16px;font-weight:600}#exa-must button:active{filter:brightness(.92)}'
++'#exa-must small{display:block;margin-top:10px;text-align:center;font-size:12px;color:#8c8c93}'
++'@media (min-width:640px){#exa-must{align-items:center}}'
++'@keyframes emF{from{opacity:0}}@keyframes emU{from{transform:translateY(40px);opacity:0}}'
++'@media (prefers-reduced-motion:reduce){#exa-must,#exa-must *{animation:none!important}}';
 /* release notes (Markdown) to plain lines: {h:heading} or {t:point} */
 function points(n){
 return String(n||'').replace(/\r/g,'').replace(/<[^>]+>/g,'').split('\n').map(function(l){
@@ -58596,24 +58644,19 @@ function gate(r){
 var old=D.getElementById('exa-must');
 if(old){if(old.getAttribute('data-v')===r.v)return;old.remove()}
 if(!D.getElementById('exa-must-css')){var st=el('style');st.id='exa-must-css';st.textContent=CSS;D.head.appendChild(st)}
-var o=el('div'),hd=el('div','hd'),ic=el('div','ic'),vs=el('div','vs'),bd=el('div','bd'),ft=el('div','ft'),b=el('button',null,'Update Now');
-o.id='exa-must';o.setAttribute('data-v',r.v);o.setAttribute('role','alertdialog');o.setAttribute('aria-label','Update required');
-[['150px','-40px','','-30px',''],['90px','','-20px','60px','-2s'],['44px','46px','','120px','-4s']].forEach(function(c){var d=el('i','o');d.style.width=d.style.height=c[0];d.style.left=c[1];d.style.right=c[2];d.style.top=c[3];d.style.animationDelay=c[4];hd.appendChild(d)});
-ic.innerHTML='<span></span><span></span><div>'+ICON+'</div>';
-hd.append(ic,el('h1',null,'A new EXAMA is here'),el('p',null,'Update to keep using the app. It takes less than a minute.'));
-var arrow=el('i');arrow.innerHTML='&#10140;';
-vs.append(el('span',null,'v'+mine),arrow,el('span','n','v'+r.v));
-bd.appendChild(el('h2',null,'What\u2019s new'));
+var o=el('div'),c=el('div','c'),bd=el('div','bd'),b=el('button',null,'Update Now'),ul=null;
+o.id='exa-must';o.setAttribute('data-v',r.v);o.setAttribute('role','alertdialog');o.setAttribute('aria-modal','true');o.setAttribute('aria-label','Update required');
 var list=points(r.n);if(!list.length)list=[{t:'Improvements and bug fixes'}];
-var k=0;list.forEach(function(p){
-if(p.h){bd.appendChild(el('h3',null,p.h));return}
-var li=el('div','li'),t=el('i',null,'\u2713');li.style.animationDelay=Math.min(k++*70,500)+'ms';li.append(t,el('span',null,p.t));bd.appendChild(li)});
+list.forEach(function(p){
+if(p.h){bd.appendChild(el('h3',null,p.h));ul=null;return}
+if(!ul){ul=el('ul');bd.appendChild(ul)}
+ul.appendChild(el('li',null,p.t))});
 b.type='button';
 b.onclick=function(){
 if(W.flutter_inappwebview&&W.flutter_inappwebview.callHandler)W.flutter_inappwebview.callHandler('exama_update');else if(W.downloadAppUpdate)W.downloadAppUpdate();
 b.textContent='Opening update\u2026';setTimeout(function(){b.textContent='Update Now'},4000)};
-ft.append(b,el('small',null,(r.s?(r.s/1048576).toFixed(0)+' MB download \u00b7 ':'')+'Do not uninstall the old app'));
-o.append(hd,vs,bd,ft);D.body.appendChild(o)}
+c.append(el('h1',null,'Update available'),el('div','vs','Version '+r.v+(r.s?', '+(r.s/1048576).toFixed(0)+' MB':'')),bd,b,el('small',null,'Do not uninstall the old app'));
+o.appendChild(c);D.body.appendChild(o)}
 function saved(){try{return JSON.parse(localStorage.getItem(KEY))}catch(e){return null}}
 function check(){
 var s=saved();if(s&&newer(s.v,mine))gate(s);
