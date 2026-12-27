@@ -21319,6 +21319,34 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
             }
 
             // 3.3 RENDER: NOTES & ATTACHMENTS (Detailed Action View)
+            /* Read card (2026-12-27). Question sets keep their old card. */
+            window.mhReadCard = function (mat, admin, badge) {
+                const E = window.escHtml, J = window.escJsAttr, icon = n => `<i class="fa-solid ${n}"></i>`;
+                const items = [];
+                if (mat.extLink) items.push({ name: mat.title, pdf: true, open: `window.openCustomPDFViewer('${J(mat.extLink)}','${J(mat.title)}')` });
+                (mat.files || []).forEach(f => {
+                    const pdf = f.type === 'pdf', m = f.url.match(/(?:d\/|id=)([a-zA-Z0-9_-]{25,})/);
+                    const key = (pdf ? 'exama_pdf_' : 'exama_img_') + (m ? m[1] : btoa(encodeURIComponent(f.url)).replace(/[^a-zA-Z0-9]/g, '').slice(-30));
+                    items.push({ name: String(f.name || mat.title).replace(/\.(pdf|jpe?g|png|webp)$/i, ''), pdf, id: 'dl-btn-' + key,
+                        open: pdf ? `window.openCustomPDFViewer('${J(f.url)}','${J(f.name)}')` : `window.open('${J(f.url)}','_blank')`,
+                        save: `window.downloadMaterialFile('${J(f.url)}','${J(f.name)}','${J(f.type)}',this)` });
+                    window.checkIsOffline(key).then(saved => { const b = document.getElementById('dl-btn-' + key); if (saved && b) b.innerHTML = icon('fa-circle-check'); });
+                });
+                const when = mat.timestamp ? ' &middot; ' + new Date(mat.timestamp).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+                const meta = `<div class="rc-m">${E(mat.uploader || 'Faculty')}${when}</div>`;
+                const type = i => i.pdf ? 'fa-file-pdf' : 'fa-file-image', act = i => i.pdf ? 'Read' : 'View';
+                const dl = i => i.save ? `<button type="button" id="${i.id}" class="rc-dl" onclick="${i.save}" aria-label="Download" title="Download">${icon('fa-cloud-arrow-down')}</button>` : '';
+                const top = admin ? `<div class="rc-admin">${admin}</div>` : '';
+                const open = `<div class="mh-card rc${mat.isApproved === false ? ' pending' : ''}">${top}`;
+                if (items.length === 1) {
+                    const i = items[0];
+                    return `${open}<div class="rc-top"><div class="rc-ic">${icon(type(i))}</div><div class="rc-g"><h4>${E(mat.title)} ${badge}</h4>${meta}<div class="rc-m rc-saved">${icon('fa-circle-check')} Saved offline</div></div></div>
+                        <div class="rc-act">${dl(i)}<button type="button" class="rc-read" onclick="${i.open}"><span>${act(i)}</span><em>${icon(i.pdf ? 'fa-book-open' : 'fa-eye')}</em></button></div></div>`;
+                }
+                return `${open}<div class="rc-top"><div class="rc-g"><h4>${E(mat.title)} ${badge}</h4>${meta}</div><div class="rc-chip">${items.length} FILES</div></div><div style="margin-top:6px">` +
+                    items.map(i => `<div class="rc-li"><div class="rc-ic">${icon(type(i))}</div><div class="rc-g" style="cursor:pointer" onclick="${i.open}"><b>${E(i.name)}</b></div>${dl(i)}<button type="button" class="rc-go" onclick="${i.open}">${icon(i.pdf ? 'fa-book-open' : 'fa-eye')}${act(i).toUpperCase()}</button></div>`).join('') + '</div></div>';
+            };
+
             window.renderMHFiles = function (materials, container) {
                 let html = '<div class="space-y-4 mh-list">';
 
@@ -21337,6 +21365,9 @@ ${fin.length ? '<div class="ch-h4">Past challenges</div>' + fin.map(old).join(''
                     } else {
                         if (isAdmin) approveBtn = `<button onclick="toggleMaterialApproval('${mat.id}', false)" class="text-gray-500 bg-gray-50 hover:bg-amber-50 border border-gray-200 hover:border-amber-200 hover:text-amber-600 rounded-lg px-2.5 py-1.5 transition-colors flex items-center shadow-sm text-[10px] font-bold mr-1"><i class="fa-solid fa-eye-slash mr-1.5"></i> Hide</button>`;
                     } let filesHtml = '';
+
+                    const qsCard = (mat.files || []).some(f => f.type === 'image' && String(mat.subject || '').toLowerCase().includes('question'));
+                    if (!qsCard && (mat.extLink || (mat.files && mat.files.length))) { html += window.mhReadCard(mat, approveBtn + editBtn + delBtn, statusBadge); return; }
 
                     // 1. External Links
                     if (mat.extLink) {
@@ -56189,17 +56220,48 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){retur
 function get(k,d){try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}}
 function key(){return'mb_'+(W.loggedInMobile||'me')}
 function load(){return get(key(),{it:{},done:{},gone:{}})}
-function store(b){try{localStorage.setItem(key(),JSON.stringify(b))}catch(e){if(W.showToast)W.showToast('Storage full','Remove some mastered questions','info')}}
+function put(b){try{localStorage.setItem(key(),JSON.stringify(b))}catch(e){if(W.showToast)W.showToast('Storage full','Remove some mastered questions','info')}}
+function store(b){put(b);clearTimeout(CL.t);CL.t=setTimeout(cloud,5000)}
+/* online copy: mistake_books/<mobile> = {j: the whole book as text, u: time}. Always read, merge, then write */
+var CL={t:0,busy:null,who:'',state:''},FB=null;
+function stamp(x){return x.u||x.d||0}
+function merge(a,b){
+  var o={it:{},done:Object.assign({},a.done,b.done),gone:Object.assign({},a.gone)};
+  Object.keys(b.gone||{}).forEach(function(k){o.gone[k]=Math.max(o.gone[k]||0,b.gone[k])});
+  Object.keys(Object.assign({},a.it,b.it)).forEach(function(k){
+    var x=(a.it||{})[k],y=(b.it||{})[k],z=!x?y:!y?x:stamp(y)>stamp(x)?y:x;
+    if(o.gone[k]>=stamp(z))return;
+    delete o.gone[k];o.it[k]=z});
+  return o}
+function late(p){return Promise.race([p,new Promise(function(_,no){setTimeout(function(){no(new Error('timeout'))},15000)})])}
+function cloud(){
+  var who=W.loggedInMobile;
+  if(!who||W.currentRole!=='student'||!W.rtdb||!navigator.onLine)return Promise.resolve();
+  if(CL.busy)return CL.busy.then(cloud);
+  CL.busy=late((FB?Promise.resolve(FB):import('https://www.gstatic.com/firebasejs/10.5.0/firebase-database.js').then(function(m){return FB=m})).then(function(fb){
+    var r=fb.ref(W.rtdb,(W.isGlobalTestMode?'test_':'')+'mistake_books/'+who);
+    return late(fb.get(r)).then(function(sn){
+      if(W.loggedInMobile!==who)return;
+      var v=sn.val(),far=v&&v.j?JSON.parse(v.j):{it:{},done:{},gone:{}},all2=merge(load(),far),j=JSON.stringify(all2);
+      put(all2);
+      if(!v||j!==v.j)return fb.set(r,{j:j,u:Date.now()});
+    })})).then(function(){CL.state='ok';CL.who=who},function(e){CL.state='off';console.warn('[mistake book] online copy',e)})
+  .then(function(){CL.busy=null;note()});
+  return CL.busy}
+function note(){var n=$('mb-cloud');if(n)n.textContent=CL.state==='ok'?'Backed up online':CL.state==='off'?'Saved on this phone only':''}
+setInterval(function(){if(W.loggedInMobile&&CL.who!==W.loggedInMobile)cloud()},8000);
+W.addEventListener('online',cloud);
+D.addEventListener('visibilitychange',function(){if(D.hidden&&CL.t){clearTimeout(CL.t);CL.t=0;cloud()}});
 function id(q){return String(q).toLowerCase().replace(/\s+/g,' ').trim().slice(0,300)}
 function mastered(x){return x.box>=4}
 function due(x){return!mastered(x)&&x.due<=Date.now()}
-function mark(x,ok){x.box=ok?Math.min(4,x.box+1):0;x[ok?'right':'wrong']++;x.due=Date.now()+(ok?WAIT[Math.min(3,x.box)]*864e5:0)}
+function mark(x,ok){x.u=Date.now();x.box=ok?Math.min(4,x.box+1):0;x[ok?'right':'wrong']++;x.due=Date.now()+(ok?WAIT[Math.min(3,x.box)]*864e5:0)}
 /* one answered question. ok = answered correctly; only wrong ones create a new entry */
 function add(b,o,ok,t,live){
   var k=id(o.q),x=b.it[k];if(!k||(b.gone[k]>=t))return;
   if(!x){if(ok)return;b.it[k]={q:o.q,o:o.o||null,a:o.a,e:o.e||'',p:o.p,src:o.src,ex:o.ex,d:t,wrong:1,right:0,box:0,due:0};return}
   if(!x.o&&o.o){x.o=o.o;x.a=o.a;x.p=o.p}
-  if(live||t>x.d+12e4){mark(x,ok);x.d=t;if(!ok)x.p=o.p}
+  if(live||t>x.d+12e4){mark(x,ok);x.d=t;x.u=t;if(!ok)x.p=o.p}
 }
 /* older attempts: Firebase results + Nova Test history */
 function sync(){
@@ -56282,11 +56344,11 @@ function render(){
   var el=$('ex2-p-book');if(!el)return;var b=load(),a=all(b),m=a.filter(mastered).length,o=a.length-m,srcs=['All'];
   a.forEach(function(x){if(srcs.indexOf(x.src)<0)srcs.push(x.src)});
   if(srcs.indexOf(F.src)<0)F.src='All';
-  el.innerHTML='<div class="mb"><div class="mb-top"><div><h3>'+(o?o+' mistake'+(o>1?'s':'')+' to fix':'No mistakes to fix')+'</h3><p>'+m+' mastered out of '+a.length+'</p><div class="mb-bar"><i style="width:'+(a.length?m/a.length*100:0)+'%"></i></div></div>'
+  el.innerHTML='<div class="mb"><div class="mb-top"><div><h3>'+(o?o+' mistake'+(o>1?'s':'')+' to fix':'No mistakes to fix')+'</h3><p>'+m+' mastered out of '+a.length+'</p><p id="mb-cloud"></p><div class="mb-bar"><i style="width:'+(a.length?m/a.length*100:0)+'%"></i></div></div>'
   +'<div class="mb-act">'+btn('open',0,'<i class="fa-solid fa-stopwatch"></i> Take a test','mb-go',!a.some(function(x){return x.o}))+btn('practise',0,'Practise','mb-alt',!pick(F.st).length)+'</div></div>'
   +seg('st',F.st,[['open','To fix '+o],['saved','Saved '+a.filter(function(x){return x.sv}).length],['done','Mastered '+m]])
   +(a.length?'<div class="mb-find"><input class="mb-in" type="search" id="mb-find" placeholder="Search questions" aria-label="Search questions" value="'+esc(F.q)+'">'+(srcs.length>2?'<select class="mb-in" id="mb-src" aria-label="Source">'+srcs.map(function(z){return'<option value="'+esc(z)+'"'+(z===F.src?' selected':'')+'>'+(z==='All'?'All sources':esc(z))+'</option>'}).join('')+'</select>':'')+'</div>':'')
-  +(undo?'<div class="mb-row">'+btn('undo',0,'Undo remove')+'</div>':'')+'<div class="mb-list" id="mb-list">'+list(b)+'</div></div>';
+  +(undo?'<div class="mb-row">'+btn('undo',0,'Undo remove')+'</div>':'')+'<div class="mb-list" id="mb-list">'+list(b)+'</div></div>';note();
 }
 /* practise: instant answers, never changes exam scores */
 function start(items){
@@ -56328,19 +56390,20 @@ function click(e){
   if(a==='st'){F.st=v;F.max=24}
   if(a==='more')F.max=(F.max||24)+24;
   if(a==='show')open[v]=!open[v];
-  if(a==='save'&&it)it.sv=it.sv?0:1;
-  if(a==='master'&&it){it.box=mastered(it)?0:4;it.due=0}
+  if(a==='save'&&it){it.sv=it.sv?0:1;it.u=Date.now()}
+  if(a==='master'&&it){it.box=mastered(it)?0:4;it.due=0;it.u=Date.now()}
   if(a==='del'&&it){undo={k:v,x:it};b.gone[v]=Date.now();delete b.it[v]}
-  if(a==='undo'&&undo){b.it[undo.k]=undo.x;delete b.gone[undo.k];undo=null}
+  if(a==='undo'&&undo){undo.x.u=Date.now();b.it[undo.k]=undo.x;delete b.gone[undo.k];undo=null}
   if(a==='ask'&&it){if(!W.openNovaChat||!W.sendQuickNovaPrompt)return;var msg='Explain my mistake step by step, then give one similar practice question.\n'+it.q+(it.o?'\nOptions: '+it.o.join(', ')+'\nCorrect answer: '+it.o[it.a]+(it.p>=0?'\nI chose: '+it.o[it.p]:''):'\n'+it.e);return Promise.resolve(W.openNovaChat()).then(function(){W.sendQuickNovaPrompt(msg)})}
   store(b);render();
 }
 var el=$('ex2-p-book');
 if(el){
   el.addEventListener('click',click);
-  el.addEventListener('input',function(e){if(e.target.id==='mb-find'||e.target.id==='mb-src'){F[e.target.id==='mb-src'?'src':'q']=e.target.value;$('mb-list').innerHTML=list(load())}var k=e.target.getAttribute('data-note');if(k){var b=load();if(b.it[k]){b.it[k].note=e.target.value;store(b)}}});
+  el.addEventListener('input',function(e){if(e.target.id==='mb-find'||e.target.id==='mb-src'){F[e.target.id==='mb-src'?'src':'q']=e.target.value;$('mb-list').innerHTML=list(load())}var k=e.target.getAttribute('data-note');if(k){var b=load();if(b.it[k]){b.it[k].note=e.target.value;b.it[k].u=Date.now();store(b)}}});
 }
-W.mbOpen=function(){try{sync()}catch(e){console.warn('[mistake book]',e)}render()};
+/* online copy first, then older attempts, so a new phone does not undo your progress */
+W.mbOpen=function(){render();cloud().then(function(){try{sync()}catch(e){console.warn('[mistake book]',e)}render()})};
 W.addEventListener('popstate',end);
 W.addEventListener('hashchange',end);
 var tries=0,tm=setInterval(function(){if(hook()||++tries>120)clearInterval(tm)},500);
@@ -56837,6 +56900,12 @@ try{if(localStorage.getItem('exama_lock_'+mob)==='1'){NovaTile.openApp('lock');r
 .nx-lvw::-webkit-scrollbar{display:none}
 .nx-lv{flex:none;border:0;border-radius:99px;background:var(--k);color:var(--g);padding:3px 9px;font-size:11.5px;font-weight:700;line-height:16px}
 .nx-qa{position:relative;margin-bottom:14px}
+.nx-res{overflow-y:auto;overscroll-behavior:contain}.nx-res[hidden]{display:none}
+.nx-res button{display:flex;gap:10px;align-items:center;width:100%;border:0;background:none;padding:9px 4px;text-align:left;color:var(--ink)}
+.nx-res button i{flex:none;width:34px;height:34px;border-radius:11px;background:var(--k);display:grid;place-items:center}
+.nx-res span{min-width:0}.nx-res b,.nx-res small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nx-res b{font:700 13px Inter,system-ui,sans-serif}.nx-res small{font:600 11px Inter,system-ui,sans-serif;color:#8a94a8}
+.nx-res p{margin:14px 4px;font:600 12px Inter,system-ui,sans-serif;color:#8a94a8}
 .nx-qa input{width:100%;box-sizing:border-box;height:46px;border:0;border-radius:16px;background:var(--k);padding:0 52px 0 16px;font:600 14px Inter,system-ui,sans-serif;color:var(--ink);outline:0}
 .nx-qa input::placeholder{color:#8a94a8}
 .nx-qa input:focus{box-shadow:inset 0 0 0 2px var(--o)}
@@ -57156,7 +57225,8 @@ try{if(localStorage.getItem('exama_lock_'+mob)==='1'){NovaTile.openApp('lock');r
     menu.innerHTML = '<div class="nx-scrim"></div>' +
       '<div class="nx-goo"><div class="nx-pan"></div><div class="nx-src"></div></div>' +
       '<div class="nx-ui" role="menu" aria-label="Nova Space"><div class="nx-hd"><span class="nx-lg"><i class="fa-solid fa-wand-magic-sparkles"></i></span><div><b>Nova Space</b><div class="nx-lvw" id="nx-lv"></div></div></div>' +
-      '<div class="nx-qa" id="nx-qa"><input id="nx-qi" maxlength="500" placeholder="Search Nova" enterkeyhint="search" autocomplete="off"><button type="button" id="nx-qs" aria-label="Search Nova Research"><i class="fa-solid fa-magnifying-glass"></i></button></div>' +
+      '<div class="nx-qa" id="nx-qa"><input id="nx-qi" maxlength="500" placeholder="Search notes, materials…" enterkeyhint="search" autocomplete="off"><button type="button" id="nx-qs" aria-label="Search Nova Research"><i class="fa-solid fa-magnifying-glass"></i></button></div>' +
+      '<div class="nx-res" id="nx-res" hidden></div>' +
       '<div class="nx-gr">' + TOOLS.map(function (t, i) { return '<button type="button" class="nx-t" role="menuitem" data-k="' + t[0] + '" style="--i:' + i + '"><span class="nx-ic" style="--bt:' + t[4] + ';--ct:' + t[3] + '"><i class="fa-solid ' + t[1] + '"></i><em></em></span><b>' + t[2] + '</b></button>'; }).join('') + '</div></div>';
     D.body.appendChild(menu);
     menu.addEventListener('click', function (e) {
@@ -57165,14 +57235,15 @@ try{if(localStorage.getItem('exama_lock_'+mob)==='1'){NovaTile.openApp('lock');r
       buzz(12); closeMenu(); var k = t.getAttribute('data-k'); setTimeout(function () { if (ACT[k]) ACT[k](); }, 220);
     });
     var qi = $('nx-qi');
-    qi.onkeydown = function (e) { if (e.key === 'Enter') research(); };
+    qi.onkeydown = function (e) { if (e.key === 'Enter') qi.blur(); };
+    qi.oninput = find; $('nx-res').onclick = pick;
     $('nx-qs').onclick = research;
     W.addEventListener('keydown', function (e) { if (e.key === 'Escape' && menu.__o) closeMenu(); });
   }
   function layout() { menu.classList.toggle('lf', !!ep.l); }
   function openMenu() {
     if (W.currentRole !== 'student') return; build();
-    theme(); menu.classList.add('show'); menu.setAttribute('aria-hidden', 'false'); layout(); paintLive(true);
+    theme(); $('nx-qi').value = ''; find(); menu.classList.add('show'); menu.setAttribute('aria-hidden', 'false'); layout(); paintLive(true);
     void menu.offsetHeight; menu.classList.add('in'); menu.__o = 1;
     setTimeout(function () { if (menu.__o) menu.classList.add('rdy'); }, 280);
     clearInterval(liveIv); liveIv = setInterval(paintLive, 1000);
@@ -57190,7 +57261,42 @@ try{if(localStorage.getItem('exama_lock_'+mob)==='1'){NovaTile.openApp('lock');r
     if (Object.keys(AU.n).length) ch.push(['sn', 'Peace on']);
     var h = ch.length ? ch.map(function (c) { return '<button type="button" class="nx-lv" data-k="' + c[0] + '">' + esc(c[1]) + '</button>'; }).join('') : 'Tools for any work';
     var box = $('nx-lv'); if (box.__h !== h) { box.__h = h; box.innerHTML = h; }
-    var open = LS.g('ns_nt_' + me(), []).filter(function (n) { return !n.d && n.id.charAt(0) !== 'l'; }).length; badge('notes', open ? (open > 99 ? '99+' : open) : '');
+    /* no number badge on the tiles (2026-12-27) */
+  }
+  var hits = [];
+  function go(hash, then) { if ((W.location.hash || '') !== '#' + hash) { W.location.hash = hash; setTimeout(then, 800); } else then(); }
+  function openMat(m) {
+    go('materials', function () {
+      var n = W.mhNorm(m); W.mhReset(); W.openMHSubject(n.subject);
+      if (n.subject === 'General Knowledge') W.openMHSub(n.sub || 'Others');
+      W.openMHTopic(String(m.topic || 'General'));
+    });
+  }
+  function search(q) {
+    var words = q.toLowerCase().split(/\s+/), out = [];
+    function add(icon, title, info, text, open) { var h = (title + ' ' + info + ' ' + text).toLowerCase(); if (words.every(function (w) { return h.indexOf(w) > -1; })) out.push({ i: icon, t: title, s: info, open: open }); }
+    (W.materialsDB || []).forEach(function (m) {
+      if (m.isApproved === false && m.uploaderMobile !== me()) return;
+      add('fa-book', String(m.title || m.topic || 'Material'), 'Material, ' + [m.subject, m.topic].filter(Boolean).join(', '), (m.subSubject || '') + ' ' + (m.files || []).map(function (f) { return f.name; }).join(' '), function () { openMat(m); });
+    });
+    (W.videosDB || []).forEach(function (v) { add('fa-circle-play', String(v.title || 'Lecture'), 'Lecture, ' + [v.subject, v.topic].filter(Boolean).join(', '), '', function () { go('video-hub', function () { W.playVideo(v.id); }); }); });
+    (W.noticesDB || []).forEach(function (n) { var t = String(n.text || '').replace(/<[^>]*>/g, ' '); add('fa-bullhorn', String(n.title || 'Notice'), 'Notice', t, function () { W.openNotices(); }); });
+    LS.g('ns_nt_' + me(), []).forEach(function (n) { add('fa-note-sticky', String(n.t || n.b || 'Note').slice(0, 80), 'My note', n.b || '', function () { openNotes(); setTimeout(function () { nEdit(n.id); }, 120); }); });
+    return out;
+  }
+  function find() {
+    var box = $('nx-res'), gr = menu.querySelector('.nx-gr'), q = $('nx-qi').value.trim();
+    if (!q) { box.hidden = true; box.innerHTML = ''; gr.style.display = ''; return; }
+    if (box.hidden) { box.style.height = Math.max(180, gr.offsetHeight) + 'px'; box.hidden = false; gr.style.display = 'none'; }
+    hits = search(q);
+    box.innerHTML = hits.slice(0, 30).map(function (h, i) { return '<button type="button" data-h="' + i + '"><i class="fa-solid ' + h.i + '"></i><span><b>' + esc(h.t) + '</b><small>' + esc(h.s) + '</small></span></button>'; }).join('') +
+      (hits.length ? '' : '<p>No result in your app.</p>') + '<button type="button" data-h="ai"><i class="fa-solid fa-magnifying-glass"></i><span><b>Ask Nova Research</b><small>' + esc(q) + '</small></span></button>';
+    box.scrollTop = 0;
+  }
+  function pick(e) {
+    var b = e.target.closest('[data-h]'); if (!b) return; var k = b.getAttribute('data-h');
+    if (k === 'ai') return research();
+    var h = hits[+k]; if (!h) return; buzz(12); closeMenu(); setTimeout(h.open, 220);
   }
   function research() {
     var i = $('nx-qi'), v = i.value.trim(); if (!v) return i.focus(); if (!W.NovaResearch) return toast('Nova Research', 'Not ready yet. Try again in a moment.');
@@ -58451,6 +58557,40 @@ try{if(localStorage.getItem('exama_lock_'+mob)==='1'){NovaTile.openApp('lock');r
  new MutationObserver(function(){if(!due){due=true;requestAnimationFrame(run)}}).observe(list,{childList:true,subtree:true});run();
 })();
 </script>
+<style id="mh-read-card">
+#materials-view .rc{background:#fff;border:1px solid #e8ecf4;border-radius:22px;padding:16px;margin-bottom:14px}
+.rc-top{display:flex;gap:14px;align-items:center}.rc-g{flex:1;min-width:0}
+.rc-ic{flex:none;width:58px;height:68px;border-radius:16px;background:#f1f5f9;border:1px solid #e2e8f0;box-shadow:inset 0 1px 0 #fff;display:grid;place-items:center;font-size:25px;color:#0f172a}
+.rc h4{margin:0;font:900 16px/1.3 Inter,sans-serif;color:#0f172a;letter-spacing:-.015em}
+.rc-m{margin-top:6px;font:800 9.5px Inter,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#64748b}
+.rc-act{display:flex;gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid #eef1f7}
+.rc-dl{flex:none;width:52px;height:52px;border-radius:16px;background:#f1f5f9;border:1px solid #e2e8f0;color:#0f172a;font-size:16px;box-shadow:inset 0 1px 0 #fff}
+.rc-read{flex:1;height:52px;border-radius:16px;background:#0f172a;color:#fff;display:flex;align-items:center;gap:10px;padding:0 8px 0 18px;font:900 12px Inter,sans-serif;letter-spacing:.16em;text-transform:uppercase}
+.rc-read span{flex:1;text-align:left}.rc-read em{width:38px;height:38px;border-radius:12px;background:rgba(255,255,255,.14);display:grid;place-items:center;font-style:normal;letter-spacing:0}
+.rc-chip{flex:none;align-self:flex-start;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:99px;padding:5px 10px;font:900 9px Inter,sans-serif;letter-spacing:.12em;color:#0f172a}
+.rc-li{display:flex;align-items:center;gap:10px;background:#f8fafc;border:1px solid #e8ecf4;border-radius:16px;padding:9px;margin-top:9px}
+.rc-li .rc-ic{width:40px;height:44px;border-radius:12px;font-size:17px;background:#fff}
+.rc-li b{display:block;font:800 13px Inter,sans-serif;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc-li .rc-dl{width:40px;height:40px;border-radius:13px;background:#fff;font-size:13px}
+.rc-go{flex:none;height:40px;padding:0 13px;border-radius:13px;background:#0f172a;color:#fff;font:900 10px Inter,sans-serif;letter-spacing:.14em}
+#materials-view .rc-read,#materials-view .rc-go,#materials-view .rc-dl{border-style:solid;cursor:pointer;touch-action:manipulation}
+#materials-view .rc-read,#materials-view .rc-go{border-width:0}#materials-view .rc-dl{border-width:1px;display:flex;align-items:center;justify-content:center}
+#materials-view .rc-dl.w-auto{width:auto;min-width:52px}
+#materials-view .rc-dl.bg-emerald-100{background:#f1f5f9!important;border-color:#e2e8f0!important}#materials-view .rc-dl i,#materials-view .rc-dl span{color:#0f172a!important}
+#materials-view .rc-admin{display:flex;justify-content:flex-end;align-items:center;gap:4px;margin:-4px 0 8px}
+#materials-view .rc.pending{border-color:#fcd34d!important}
+#materials-view .rc-saved{display:none;color:#0f172a}#materials-view .rc:has(.rc-dl .fa-circle-check) .rc-saved{display:block}#materials-view .rc:has(.rc-dl .fa-circle-check) .rc-kind{display:none}
+/* 2026-12-27: dark cover, white read icon, saved chip */
+#materials-view .rc{box-shadow:0 14px 28px -22px rgba(15,23,42,.35)!important}
+#materials-view .rc-top .rc-ic{background:linear-gradient(150deg,#27344d,#0f172a);color:#fff;border:0;box-shadow:0 10px 18px -10px rgba(15,23,42,.6)}
+#materials-view .rc-act{border-top:0;padding-top:0}
+#materials-view .rc-read{background:linear-gradient(135deg,#1e293b,#0f172a);box-shadow:0 12px 20px -12px rgba(15,23,42,.65);padding:0 6px 0 20px;height:54px;border-radius:18px}
+#materials-view .rc-read em{width:42px;height:42px;border-radius:14px;background:#fff;color:#0f172a;font-size:16px}
+#materials-view .rc-dl{height:54px;border-radius:18px}#materials-view .rc-li .rc-dl{height:40px;border-radius:13px}
+#materials-view .rc-go{display:flex;align-items:center;gap:6px}
+#materials-view .rc:has(.rc-dl .fa-circle-check) .rc-saved{display:inline-block;margin-top:8px;padding:4px 9px;border-radius:99px;background:#f1f5f9;border:1px solid #e2e8f0}
+#materials-view .rc-read:active,#materials-view .rc-go:active,#materials-view .rc-dl:active{transform:scale(.96)}
+</style>
 <style id="smooth-lite">/* 2026-12-27: normal and weak phones skip blur where the background is already almost solid */
 html:is(.perf-low,.perf-mid,.ap-lite):not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f) .glass-card{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 html:is(.perf-low,.perf-mid,.ap-lite):not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f) .glass-nav{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
